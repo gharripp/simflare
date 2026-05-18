@@ -41,7 +41,7 @@ import numpy as np
 # ── paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
-DATA_DIR   = os.path.join(REPO_ROOT, 'data')
+DATA_DIR   = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 
 # ── argument parsing ──────────────────────────────────────────────────────────
 parser = argparse.ArgumentParser(description=__doc__,
