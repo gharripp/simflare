@@ -7,6 +7,7 @@ A stellarator design workspace combining [SIMSOPT](https://github.com/hiddenSymm
 ```
 SIMSOPT_Playgrund/
 ├── flare/              # Field Line Analysis and Reconstruction Environment
+├── firefly/            # Heat-load proxy extension for FLARE
 ├── moose/              # Multi-purpose Object Oriented Scientific Extension library
 ├── simsopt/            # Stellarator optimization framework (personal fork)
 ├── star_lite_design/   # Star_Lite coil/plasma design scripts
@@ -56,6 +57,9 @@ git clone https://github.com/RafWen98/simsopt.git simsopt
 
 # Star_Lite design scripts
 git clone https://github.com/RafWen98/star_lite_design_raffi.git star_lite_design
+
+# Firefly — heat-load proxy extension for FLARE
+git clone https://gitlab.com/hfrerichs/firefly.git firefly
 ```
 
 ---
@@ -191,7 +195,36 @@ flare -h   # should print the FLARE usage message
 
 ---
 
-## 5 — Install SIMSOPT (editable)
+## 5 — Build and install Firefly
+
+Firefly is a heat-load proxy extension that builds on top of FLARE and MOOSE. It must be built after both MOOSE and FLARE are installed.
+
+```bash
+cd firefly
+mkdir -p build && cd build
+
+cmake .. \
+    -DCMAKE_INSTALL_PREFIX=$CONDA_PREFIX \
+    -DCMAKE_PREFIX_PATH=$CONDA_PREFIX \
+    -DPython3_EXECUTABLE=$CONDA_PREFIX/bin/python \
+    -DCMAKE_BUILD_TYPE=Release
+
+cmake --build . -j$(nproc)
+cmake --install .
+
+cd ../..
+```
+
+> The libcurl version-info warnings printed by cmake are harmless and can be ignored.
+
+Verify:
+```bash
+python -c "import firefly; print('firefly OK')"
+```
+
+---
+
+## 6 — Install SIMSOPT (editable)
 
 Install the local SIMSOPT fork in editable mode so that changes to the source are reflected immediately:
 
@@ -207,7 +240,7 @@ python -c "import simsopt; print(simsopt.__version__)"
 
 ---
 
-## 6 — Add the workspace to the Python path
+## 7 — Add the workspace to the Python path
 
 This makes `star_lite_design` and the top-level `scripts/` importable as Python packages without any further installation:
 
@@ -223,7 +256,7 @@ python -c "import star_lite_design; print('OK')"
 
 ---
 
-## 7 — Configure the FLARE database
+## 8 — Configure the FLARE database
 
 FLARE reads `~/.flare` at startup to locate its model databases. Create the file with the following content (adjust paths if your workspace is not at `~/SIMSOPT_Playgrund`):
 
@@ -243,13 +276,16 @@ The `simflare` entry points to the `data/` directory in this repo, which is the 
 
 ---
 
-## 8 — Verify the full setup
+## 9 — Verify the full setup
 
 ```bash
 conda activate simflare
 
 # MOOSE / FLARE
 flare -h
+
+# Firefly
+python -c "import firefly; print('firefly OK')"
 
 # SIMSOPT
 python -c "import simsopt; print('simsopt', simsopt.__version__)"
@@ -280,5 +316,6 @@ All tools (`flare`, `python`, `mpirun`, …) are then on `PATH`, and all Python 
 |---|---|---|---|
 | MOOSE | Fortran / C | CMake | OpenMPI, LAPACK, netcdf-fortran |
 | FLARE | Fortran / C / Python | CMake | MOOSE, Python + NumPy, mpi4py |
+| Firefly | C++ / Python | CMake | FLARE, MOOSE |
 | SIMSOPT | Python / C++ | scikit-build-core | NumPy, SciPy, JAX, pybind11 |
 | star\_lite\_design | Python | — (editable via `.pth`) | SIMSOPT |
