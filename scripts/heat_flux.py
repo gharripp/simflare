@@ -8,10 +8,7 @@ Run with the simflare conda environment:
     conda run -n simflare python3 scripts/heat_flux.py \\
         --json data/archive_may13/all_in_one_array/output/<dir>/design_opt_final.json
 
-    conda run -n simflare python3 scripts/heat_flux.py \\
-        --json path/to/design_opt_final.json \\
-        --n0 1e19 --T0 10 --chi 1.0 --nparticles 100000 \\
-        --nr 128 --nz 128 --nphi 64
+    conda run -n simflare python3 scripts/heat_flux.py --json data/pf_star_flake/design_tmp.json --n0 1e19 --T0 10 --chi 1.0 --nparticles 50000 --nr 128 --nz 128 --nphi 64
 
 Physical parameters for heat_load_proxy:
     n0          Background plasma density [m**-3]        (default: 1e19)
@@ -202,7 +199,9 @@ def _sdf_to_kisslinger(pp, out_path, n_phi=64, n_pts=256, grid_res=400):
     cls = type(pp).__name__
     R_min, R_max, Z_max, nfp_v = _sdf_bounds(pp)
     phi_deg_range = 360.0 / nfp_v
-    phi_vals_ks = np.linspace(0, phi_deg_range, n_phi, endpoint=False)
+    # endpoint=True so the last plane is exactly at phi_deg_range (= dphi or dphi/2).
+    # FLARE's firstwall_rzslice check requires phiU == dphi or dphi/2 exactly.
+    phi_vals_ks = np.linspace(0, phi_deg_range, n_phi)
     print(f'  Generating Kisslinger from JSON {cls}  '
           f'({n_phi} planes × {n_pts} pts, nfp={nfp_v}) ...')
     R_g = np.linspace(R_min, R_max, grid_res).astype(np.float32)
@@ -289,21 +288,44 @@ else:
                 rmin=rmin, rmax=rmax, zmin=zmin, zmax=zmax, nfp=nfp)
     print(f'  Saved: {os.path.basename(MGRID_FILE)}')
 
-# ── initialize FLARE model ────────────────────────────────────────────────────
-print(f'\nInitializing FLARE model ...')
-boundary = {'wall': model.Torosurf(VESSEL_FILE, stellarator_symmetry=True, units=VESSEL_UNITS)}
-equi3d   = model.Equi3d_Mgrid(MGRID_FILE, amplitudes=np.ones(1))
-model.init(boundary, equi3d)
-
-# ── find inner SOL starting points from LCFS ──────────────────────────────────
-print(f'\nFinding LCFS outboard midplane for firefly inner boundary ...')
+# ── compute LCFS surface (needed for both axis file and inner boundary) ────────
 surf_hi = SurfaceXYZTensorFourier(
     mpol=surf.mpol, ntor=surf.ntor, nfp=surf.nfp, stellsym=surf.stellsym,
     quadpoints_phi=np.linspace(0, 1, 128, endpoint=False),
     quadpoints_theta=np.linspace(0, 1, 256, endpoint=False))
 surf_hi.x = surf.x.copy()
-gamma     = surf_hi.gamma()
-phis_deg  = np.linspace(0, 360, 128, endpoint=False)
+gamma    = surf_hi.gamma()
+phis_deg = np.linspace(0, 360, 128, endpoint=False)
+
+# ── generate magnetic axis file (LCFS centroid as proxy) ──────────────────────
+# FLARE's firstwall_rzslice needs a point inside the plasma to find the wall.
+# Without an axis file model.init() defaults to ".equi3d" (missing) → axis=(0,0)
+# → winding-number check fails for every boundary → "cannot determine first wall".
+AXIS_FILE = os.path.join(OUTPUT_DIR, 'magnetic_axis.dat')
+if not os.path.exists(AXIS_FILE):
+    n_phi_ax = 64
+    phi_ax_deg = np.linspace(0, 360.0 / nfp, n_phi_ax, endpoint=False)
+    with open(AXIS_FILE, 'w') as f_ax:
+        f_ax.write(f'{n_phi_ax} {nfp}\n')
+        for phi_d in phi_ax_deg:
+            idx_a = int(np.argmin(np.abs(phis_deg - phi_d)))
+            g_a   = gamma[idx_a]
+            R_a   = float(np.mean(np.sqrt(g_a[:, 0]**2 + g_a[:, 1]**2)))
+            Z_a   = float(np.mean(g_a[:, 2]))
+            f_ax.write(f'{R_a:.6f}  {Z_a:.6f}  {phi_d:.4f}\n')
+    print(f'\nGenerated magnetic axis file: {os.path.basename(AXIS_FILE)}')
+else:
+    print(f'\nUsing cached magnetic axis file: {os.path.basename(AXIS_FILE)}')
+
+# ── initialize FLARE model ────────────────────────────────────────────────────
+print(f'\nInitializing FLARE model ...')
+boundary = {'wall': model.Torosurf(VESSEL_FILE, stellarator_symmetry=True, units=VESSEL_UNITS)}
+equi3d   = model.Equi3d_Mgrid(MGRID_FILE, amplitudes=np.ones(1))
+model.init(boundary, equi3d, AXIS_FILE)
+
+# ── find inner SOL starting points from LCFS ──────────────────────────────────
+print(f'\nFinding LCFS outboard midplane for firefly inner boundary ...')
+phis_deg = np.linspace(0, 360, 128, endpoint=False)
 
 # find phi slice closest to the reference angle
 idx_phi = int(np.argmin(np.abs(phis_deg - args.phi_ref)))
@@ -359,6 +381,8 @@ else:
         f'nt = {args.nt}\n'
         f'np = {args.np_mesh}\n'
         f'delta_r = {args.delta_r:.4f}\n'
+        f'divmax = 0.9\n'
+        f'divavg = 0.9\n'
         f'/'
     )
     print('  MmeshParameters namelist:')
@@ -366,6 +390,14 @@ else:
         print(f'    {line.strip()}')
 
     mmesh_tasks = np.full(6, True, dtype=bool)
+    # Subtask 2 (base mesh) calls assert_equi2d — crashes for 3D equilibria.
+    # The unstructured layout builds the mesh from Poincaré curves in subtask 3.
+    mmesh_tasks[1] = False
+    # Subtasks 4-6 (neutral gas domain, plates) require plate_generator config
+    # that only exists for tokamak divertors — not needed for heat_load_proxy.
+    mmesh_tasks[3] = False
+    mmesh_tasks[4] = False
+    mmesh_tasks[5] = False
     try:
         flare_mmesh.generator(mmesh_params, mmesh_tasks)
         with open(MMESH_TAG_FILE, 'w') as f:
