@@ -45,25 +45,27 @@ parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument('--json',   required=True, metavar='FILE',
                     help='Path to simsopt archive JSON (design_opt_final.json)')
-parser.add_argument('--vessel', default='extended', choices=['extended', 'origami', 'big_torus'],
-                    help='Vessel boundary file (default: extended)')
+parser.add_argument('--vessel', default='json', choices=['json', 'extended', 'origami', 'big_torus', 'even_bigger_torus'],
+                    help='Vessel source: "json" reads the vessel SDF (PillPipeSDF / '
+                         'RennaissanceSDF / TorusSDF) from the JSON (default), '
+                         'or choose a boundary file name')
 parser.add_argument('--phi',    type=float, default=0.0, metavar='RAD',
                     help='Toroidal angle of R-Z slice [rad] (default: 0)')
 parser.add_argument('--res',    type=int,   default=256, metavar='N',
                     help='R-Z grid resolution N×N before masking (default: 256)')
 parser.add_argument('--maxlen', type=float, default=50.0, metavar='M',
                     help='Max field-line length [m] (default: 50)')
-parser.add_argument('--nr',     type=int,   default=64,
-                    help='Mgrid radial points (default: 64)')
-parser.add_argument('--nz',     type=int,   default=64,
-                    help='Mgrid z points (default: 64)')
+parser.add_argument('--nr',     type=int,   default=128,
+                    help='Mgrid radial points (default: 128)')
+parser.add_argument('--nz',     type=int,   default=128,
+                    help='Mgrid z points (default: 128)')
 parser.add_argument('--nphi',   type=int,   default=64,
                     help='Mgrid toroidal planes per field period (default: 64)')
 args = parser.parse_args()
 
 JSON_PATH   = os.path.abspath(args.json)
-VESSEL_FILE = os.path.join(DATA_DIR, 'boundries',
-                            f'{args.vessel}_vessel.kisslinger')
+VESSEL_FILE = (None if args.vessel == 'json' else
+               os.path.join(DATA_DIR, 'boundries', f'{args.vessel}_vessel.kisslinger'))
 phi_deg = np.degrees(args.phi)
 
 # ── output directory (stable — no timestamp so re-runs overwrite/extend) ──────
@@ -74,9 +76,12 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 print(f'Output directory: {OUTPUT_DIR}')
 
 # ── copy input data to output folder ─────────────────────────────────────────
-shutil.copy(JSON_PATH,   os.path.join(OUTPUT_DIR, os.path.basename(JSON_PATH)))
-shutil.copy(VESSEL_FILE, os.path.join(OUTPUT_DIR, os.path.basename(VESSEL_FILE)))
-print(f'Copied: {os.path.basename(JSON_PATH)}, {os.path.basename(VESSEL_FILE)}')
+shutil.copy(JSON_PATH, os.path.join(OUTPUT_DIR, os.path.basename(JSON_PATH)))
+if VESSEL_FILE is not None:
+    shutil.copy(VESSEL_FILE, os.path.join(OUTPUT_DIR, os.path.basename(VESSEL_FILE)))
+    print(f'Copied: {os.path.basename(JSON_PATH)}, {os.path.basename(VESSEL_FILE)}')
+else:
+    print(f'Copied: {os.path.basename(JSON_PATH)}  (vessel from JSON)')
 
 # ── convert CSV vessel to Kisslinger format if needed ────────────────────────
 def _ensure_kisslinger(path, out_dir):
@@ -117,7 +122,8 @@ def _ensure_kisslinger(path, out_dir):
         print(f'  Using cached Kisslinger vessel: {os.path.basename(out)}')
     return out, 'cm'
 
-VESSEL_FILE, VESSEL_UNITS = _ensure_kisslinger(VESSEL_FILE, OUTPUT_DIR)
+if VESSEL_FILE is not None:
+    VESSEL_FILE, VESSEL_UNITS = _ensure_kisslinger(VESSEL_FILE, OUTPUT_DIR)
 
 # ── load simsopt JSON ─────────────────────────────────────────────────────────
 print(f'\nLoading simsopt JSON: {os.path.basename(JSON_PATH)} ...')
@@ -166,13 +172,122 @@ if not xpoint_markers:
     print('  No PeriodicFieldLine (X-point) objects found in JSON')
 
 
+# ── helpers for JSON vessel (PillPipeSDF / RennaissanceSDF / TorusSDF) ───────
+_SDF_CLASSES = {'PillPipeSDF', 'RennaissanceSDF', 'TorusSDF'}
+
+def _find_vessel_sdf(simsopt_data):
+    """Return the first vessel SDF object found in loaded simsopt data, or None."""
+    for item in simsopt_data:
+        if not isinstance(item, (list, tuple)):
+            item = [item]
+        for obj in item:
+            if type(obj).__name__ in _SDF_CLASSES:
+                return obj
+    return None
+
+
+def _sdf_bounds(pp):
+    """Return (R_min, R_max, Z_max, nfp) for a vessel SDF object.
+
+    Bounds are derived from each class's to_vtk domain formula.
+    nfp is the toroidal field period of the vessel shape:
+      PillPipeSDF / RennaissanceSDF: nfp=2  (|x|,|y| symmetry → repeats every 180°)
+      TorusSDF: nfp=1  (rotationally symmetric)
+    """
+    cls = type(pp).__name__
+    pad = 0.05
+    if cls == 'PillPipeSDF':
+        bx, by, r, rr = pp.local_full_x
+        R_max = np.sqrt((bx + rr + pad)**2 + (by + rr + pad)**2)
+        return 0.001, R_max, rr + pad * 2, 2
+    elif cls == 'RennaissanceSDF':
+        d1, d2, rr = pp.local_full_x
+        d = max(d1, d2)
+        R_max = np.sqrt(2) * (d + rr + pad)
+        return 0.001, R_max, rr + pad * 2, 2
+    elif cls == 'TorusSDF':
+        r, R = pp.local_full_x
+        return max(0.001, R - r - pad), R + r + pad, r + pad * 2, 1
+    raise RuntimeError(f'Unknown vessel SDF class: {cls}')
+
+
+def _sdf_rzcontour(pp, phi_deg_val, grid_res=512):
+    """Return (N,2) R,Z [m] vessel contour at phi_deg_val from any vessel SDF."""
+    R_min, R_max, Z_max, _ = _sdf_bounds(pp)
+    phi_rad_val = np.radians(phi_deg_val)
+    R_g = np.linspace(R_min, R_max, grid_res).astype(np.float32)
+    Z_g = np.linspace(-Z_max, Z_max, grid_res).astype(np.float32)
+    RR, ZZ = np.meshgrid(R_g, Z_g)
+    XX = (RR * np.cos(phi_rad_val)).astype(np.float32)
+    YY = (RR * np.sin(phi_rad_val)).astype(np.float32)
+    sdf_vals = pp.eval(XX, YY, ZZ)
+    fig_c = mpl.figure.Figure()
+    cs = fig_c.add_subplot(111).contour(R_g, Z_g, sdf_vals, levels=[0.0])
+    segs = cs.allsegs[0]
+    if not segs:
+        raise RuntimeError(f'{type(pp).__name__}: no vessel contour at phi={phi_deg_val:.2f}°')
+    return max(segs, key=len)  # (N,2) R,Z in meters
+
+
+def _sdf_to_kisslinger(pp, out_path, n_phi=64, n_pts=256, grid_res=400):
+    """Generate (and cache) a Kisslinger vessel file from any vessel SDF."""
+    if os.path.exists(out_path):
+        print(f'  Using cached JSON vessel Kisslinger: {os.path.basename(out_path)}')
+        return out_path
+    cls = type(pp).__name__
+    R_min, R_max, Z_max, nfp_v = _sdf_bounds(pp)
+    phi_deg_range = 360.0 / nfp_v        # one full field period
+    phi_vals_ks = np.linspace(0, phi_deg_range, n_phi, endpoint=False)
+    print(f'  Generating Kisslinger from JSON {cls}  '
+          f'({n_phi} planes × {n_pts} pts, nfp={nfp_v}) ...')
+    R_g = np.linspace(R_min, R_max, grid_res).astype(np.float32)
+    Z_g = np.linspace(-Z_max, Z_max, grid_res).astype(np.float32)
+    RR, ZZ = np.meshgrid(R_g, Z_g)
+    fig_c = mpl.figure.Figure()
+    ax_c  = fig_c.add_subplot(111)
+    with open(out_path, 'w') as fh:
+        fh.write(f'vessel_from_json\n{n_phi} {n_pts} {nfp_v} 0.0 0.0\n')
+        for phi_dv in phi_vals_ks:
+            phi_rv = np.radians(phi_dv)
+            XX = (RR * np.cos(phi_rv)).astype(np.float32)
+            YY = (RR * np.sin(phi_rv)).astype(np.float32)
+            sdf_v = pp.eval(XX, YY, ZZ)
+            ax_c.cla()
+            cs = ax_c.contour(R_g, Z_g, sdf_v, levels=[0.0])
+            segs = cs.allsegs[0]
+            if not segs:
+                raise RuntimeError(f'{cls}: no contour at phi={phi_dv:.2f}°')
+            seg = max(segs, key=len)
+            dl    = np.hypot(np.diff(seg[:, 0]), np.diff(seg[:, 1]))
+            arc   = np.concatenate([[0], np.cumsum(dl)])
+            arc_u = np.linspace(0, arc[-1], n_pts)
+            R_pts = np.interp(arc_u, arc, seg[:, 0]) * 100   # m → cm
+            Z_pts = np.interp(arc_u, arc, seg[:, 1]) * 100
+            fh.write(f'{phi_dv:.3f}\n')
+            fh.write('\n'.join(f'  {rv:.10f} {zv:.10f}'
+                               for rv, zv in zip(R_pts, Z_pts)) + '\n')
+    print(f'    Done.')
+    return out_path
+
 
 # ── load vessel → mgrid domain bounds ────────────────────────────────────────
-vessel         = Torosurf.loadtxt(VESSEL_FILE, units=VESSEL_UNITS)
-# use phi=0 for domain bounds — gives tightest box valid for all phi slices
-vessel_contour0 = vessel.rzslice(0.0, units='m')
-vc0 = vessel_contour0.nodes   # (nv, 2): R, Z [m]
+if args.vessel == 'json':
+    _pp = _find_vessel_sdf(data)
+    if _pp is None:
+        raise RuntimeError(
+            f'--vessel json: no vessel SDF ({", ".join(_SDF_CLASSES)}) found in the JSON')
+    cls_name = type(_pp).__name__
+    params_str = ', '.join(f'{n}={v:.3f}' for n, v in zip(_pp.local_full_dof_names, _pp.local_full_x))
+    print(f'\nExtracting vessel from JSON {cls_name}  ({params_str})')
+    vc0 = _sdf_rzcontour(_pp, 0.0)
+    VESSEL_FILE = _sdf_to_kisslinger(
+        _pp, os.path.join(OUTPUT_DIR, 'vessel_from_json_ks.kisslinger'))
+    VESSEL_UNITS = 'cm'
+else:
+    vessel = Torosurf.loadtxt(VESSEL_FILE, units=VESSEL_UNITS)
+    vc0    = vessel.rzslice(0.0, units='m').nodes
 
+# use phi=0 for domain bounds — gives tightest box valid for all phi slices
 margin = 0.10
 Rlo = vc0[:, 0].min();  Rhi = vc0[:, 0].max()
 Zlo = vc0[:, 1].min();  Zhi = vc0[:, 1].max()
@@ -193,8 +308,12 @@ else:
     print(f'  Saved: {os.path.basename(MGRID_FILE)}')
 
 # ── vessel contour at requested phi (for grid masking and plot) ───────────────
-vessel_contour = vessel.rzslice(phi_deg, units='m')
-vc = vessel_contour.nodes   # (nv, 2): R, Z [m]
+if args.vessel == 'json':
+    vc = _sdf_rzcontour(_pp, phi_deg)
+    vessel_contour = Polygon2d(vc)
+else:
+    vessel_contour = vessel.rzslice(phi_deg, units='m')
+    vc = vessel_contour.nodes   # (nv, 2): R, Z [m]
 
 Rlo_s, Rhi_s = vc[:, 0].min(), vc[:, 0].max()
 Zlo_s, Zhi_s = vc[:, 1].min(), vc[:, 1].max()
@@ -341,7 +460,7 @@ plt.text(0.01, 0.01, json_info, transform=ax.transAxes, fontsize=6, verticalalig
 ax.legend(fontsize=7, loc='upper left', framealpha=0.7)
 ax.set_xlabel('R [m]')
 ax.set_ylabel('Z [m]')
-ax.set_title(f'$L_c$   φ={args.phi:.4f} rad ({phi_deg:.2f}°)   {args.vessel}   max {args.maxlen:.0f} m',
+ax.set_title(f'$L_c$   φ={args.phi:.4f} rad ({phi_deg:.2f}°)   ves: {args.vessel}   max {args.maxlen:.0f} m',
              fontsize=8)
 ax.set_aspect('equal')
 
