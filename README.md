@@ -56,7 +56,7 @@ git clone https://gitlab.com/hfrerichs/moose.git moose
 git clone https://github.com/RafWen98/simsopt.git simsopt
 
 # Star_Lite design scripts
-git clone https://github.com/RafWen98/star_lite_design_raffi.git star_lite_design
+git clone https://github.com/mishapadidar/star_lite_design.git star_lite_design
 
 # Firefly — heat-load proxy extension for FLARE
 git clone https://gitlab.com/hfrerichs/firefly.git firefly
