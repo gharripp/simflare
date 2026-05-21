@@ -1,11 +1,11 @@
 #!/bin/bash
 #SBATCH --job-name=connlen_star_flake
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/connection_length_star_flake_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/connection_length_star_flake_%j.err
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/logs/%j/connection_length_star_flake_%j.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/logs/%j/connection_length_star_flake_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --ntasks=1
-#SBATCH --time=04:00:00
+#SBATCH --time=24:00:00
 
 echo "=== connection_length: star_flake (high-res) ==="
 echo "Host : $(hostname)"
@@ -21,9 +21,9 @@ echo ""
 
 python scripts/connection_length.py \
     --json /data/common/raffael.wendlinger/data/star_flake_pre/star_flake.json \
-    --res 512 \
-    --nr 256 \
-    --nz 256 \
+    --res 2048 \
+    --nr 512 \
+    --nz 512 \
     --nphi 128 \
     --vessel even_bigger_torus
 

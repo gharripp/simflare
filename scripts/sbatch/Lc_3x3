@@ -1,0 +1,2 @@
+COMPUTE_JOB=$(sbatch --parsable scripts/sbatch/Lc_array_3x3.sbatch)
+sbatch --dependency=afterok:${COMPUTE_JOB} scripts/sbatch/Lc_plot_3x3.sbatch

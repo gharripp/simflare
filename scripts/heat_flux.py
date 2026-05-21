@@ -53,7 +53,7 @@ import matplotlib as mpl
 # ── paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
-DATA_DIR   = os.path.join(REPO_ROOT, 'data')
+DATA_DIR   = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 
 # ── argument parsing ──────────────────────────────────────────────────────────
 parser = argparse.ArgumentParser(description=__doc__,
@@ -129,18 +129,23 @@ def _ensure_kisslinger(path, out_dir):
         phi_vals = sorted(df['Phi_Deg'].unique())
         nphi    = len(phi_vals)
         npts    = int(df.groupby('Phi_Deg').size().iloc[0])
-        nfp_v   = round(360.0 / phi_vals[-1]) if phi_vals[-1] > 0 else 1
+        # half-period file used with stellarator_symmetry=True → nfp = 180/phi_max
+        nfp_v   = round(180.0 / phi_vals[-1]) if phi_vals[-1] > 0 else 1
         name    = os.path.splitext(os.path.basename(path))[0]
         df_s    = df.sort_values(['Phi_Deg', 'Point_Index'])
         r_cm    = df_s['R_mm'].values / 10.0
         z_cm    = df_s['Z_mm'].values / 10.0
         with open(out, 'w') as fh:
-            fh.write(f'{name}\n{nphi} {npts} {nfp_v} 0.0 0.0\n')
+            # npts+1: last point repeats the first to close the polygon for FLARE's is_closed() check
+            fh.write(f'{name}\n{nphi} {npts + 1} {nfp_v} 0.0 0.0\n')
             for i, phi in enumerate(phi_vals):
                 fh.write(f'{phi:.3f}\n')
                 sl = slice(i * npts, (i + 1) * npts)
+                r_sl = r_cm[sl]
+                z_sl = z_cm[sl]
                 lines = '\n'.join(
-                    f'  {r:.10f} {z:.10f}' for r, z in zip(r_cm[sl], z_cm[sl]))
+                    f'  {r:.10f} {z:.10f}' for r, z in zip(
+                        np.append(r_sl, r_sl[0]), np.append(z_sl, z_sl[0])))
                 fh.write(lines + '\n')
     return out, 'cm'
 
@@ -148,7 +153,7 @@ if VESSEL_FILE is not None:
     VESSEL_FILE, VESSEL_UNITS = _ensure_kisslinger(VESSEL_FILE, OUTPUT_DIR)
 
 # ── helpers for JSON vessel SDF (shared with connection_length.py) ─────────────
-_SDF_CLASSES = {'PillPipeSDF', 'RennaissanceSDF', 'TorusSDF'}
+_SDF_CLASSES = {'PillPipeSDF', 'RennaissanceSDF', 'TorusSDF', 'VariableOrigamiTorusSDF'}
 
 def _find_vessel_sdf(simsopt_data):
     for item in simsopt_data:
@@ -174,6 +179,12 @@ def _sdf_bounds(pp):
     elif cls == 'TorusSDF':
         r, R = pp.local_full_x
         return max(0.001, R - r - pad), R + r + pad, r + pad * 2, 1
+    elif cls == 'VariableOrigamiTorusSDF':
+        R_0     = float(pp.local_full_x[0])
+        r_0     = float(pp.local_full_x[1])
+        kappa_0 = abs(float(pp.local_full_x[2]))
+        r_eff   = r_0 * max(kappa_0, 1.0)   # largest cross-section half-extent
+        return max(0.001, R_0 - r_0 - pad), R_0 + r_0 + pad, r_eff + pad * 2, pp.nfp
     raise RuntimeError(f'Unknown vessel SDF class: {cls}')
 
 def _sdf_rzcontour(pp, phi_deg_val, grid_res=512):

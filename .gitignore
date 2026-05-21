@@ -1,4 +1,5 @@
 .claude
+CLAUDE.local.md
 data
 output
 
@@ -7,3 +8,4 @@ flare
 firefly
 moose
 star_lite_design
+star_lite_design_raffi

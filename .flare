@@ -1,4 +1,4 @@
 [database]
 default: $HOME/DATABASE/flare
 tutorial: $HOME/tutorial/flare/database
-simflare: $HOME/data
+simflare: /data/common/raffael.wendlinger/data

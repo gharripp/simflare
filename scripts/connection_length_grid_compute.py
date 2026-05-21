@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""
+Compute one phi slice of the connection-length grid and persist the result.
+
+Designed to run as a SLURM array job via connection_length_grid_array.sbatch.
+Each array task handles exactly one phi slice for one config.  After all tasks
+finish, run connection_length_grid_plot.py to assemble the 3×3 PNG.
+
+Single-config mode (--array=0-8, phi_idx = SLURM_ARRAY_TASK_ID):
+    python scripts/connection_length_grid_compute.py \\
+        --json /path/to/design_opt_final.json \\
+        --phi_idx ${SLURM_ARRAY_TASK_ID}
+
+Dataset mode (--array=0-N*n_phi-1, decode both indices from task ID):
+    python scripts/connection_length_grid_compute.py \\
+        --dataset /path/to/dataset \\
+        --config_idx $((SLURM_ARRAY_TASK_ID / N_PHI)) \\
+        --phi_idx    $((SLURM_ARRAY_TASK_ID % N_PHI))
+
+Output:
+    output/connection_length_grid/<entry>/phi_data/
+        phi<IDX>_n<N_PHI>_nr<NR>_nz<NZ>_nphi<NPHI>.dat
+"""
+
+import argparse
+import os
+import shutil
+import sys
+import tempfile
+
+import numpy as np
+
+# ── paths ─────────────────────────────────────────────────────────────────────
+SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT   = os.path.dirname(SCRIPT_DIR)
+DATA_DIR    = os.path.join(os.path.dirname(REPO_ROOT), 'data')
+OUTPUT_BASE = os.path.join(REPO_ROOT, 'output', 'connection_length_grid')
+
+# ── argument parsing ──────────────────────────────────────────────────────────
+parser = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument('--json',       default=None, metavar='FILE',
+                    help='Path to design_opt_final.json (single-config mode)')
+parser.add_argument('--dataset',    default=None, metavar='DIR',
+                    help='Dataset root dir (multi-config mode); requires --config_idx')
+parser.add_argument('--config_idx', type=int, default=0, metavar='INT',
+                    help='Config index within dataset (default 0; ignored with --json)')
+parser.add_argument('--phi_idx',    type=int, required=True, metavar='INT',
+                    help='Phi slice index 0…n_phi-1 (set to SLURM_ARRAY_TASK_ID or decoded)')
+parser.add_argument('--vessel', default='extended',
+                    choices=['extended', 'origami', 'big_torus', 'even_bigger_torus', 'json'],
+                    help='Vessel boundary (default: extended); "json" extracts PillPipeSDF from the config JSON')
+parser.add_argument('--res',    type=int,   default=128, metavar='N',
+                    help='R-Z grid resolution N×N (default: 128)')
+parser.add_argument('--maxlen', type=float, default=50.0, metavar='M',
+                    help='Max field-line length [m] (default: 50)')
+parser.add_argument('--nr',     type=int,   default=128,
+                    help='Mgrid radial points (default: 128)')
+parser.add_argument('--nz',     type=int,   default=128,
+                    help='Mgrid z points (default: 128)')
+parser.add_argument('--nphi',   type=int,   default=64,
+                    help='Mgrid toroidal planes per field period (default: 64)')
+parser.add_argument('--n_phi',  type=int,   default=9,
+                    help='Total phi slices spanning 0→π/2 (must match plot script; default: 9)')
+parser.add_argument('--no_skip', action='store_true',
+                    help='Recompute even if the .dat already exists')
+args = parser.parse_args()
+
+if args.phi_idx < 0 or args.phi_idx >= args.n_phi:
+    sys.exit(f'--phi_idx {args.phi_idx} out of range 0…{args.n_phi - 1}')
+
+if args.vessel != 'json':
+    VESSEL_FILE = os.path.join(DATA_DIR, 'boundries',
+                               f'{args.vessel}_vessel.kisslinger')
+    if not os.path.isfile(VESSEL_FILE):
+        sys.exit(f'Vessel file not found: {VESSEL_FILE}')
+else:
+    VESSEL_FILE = None  # resolved from JSON after it is loaded
+PHI_RAD = np.linspace(0, np.pi / 2, args.n_phi)
+PHI_DEG = np.degrees(PHI_RAD)
+phi_rad = PHI_RAD[args.phi_idx]
+phi_deg = PHI_DEG[args.phi_idx]
+
+res_tag = f'{args.vessel}_maxlen{args.maxlen:g}_res{args.res}_nr{args.nr}_nz{args.nz}_nphi{args.nphi}'
+dat_tag = f'phi{args.phi_idx:02d}_n{args.n_phi}_{res_tag}'
+
+# ── resolve which config to process ──────────────────────────────────────────
+if args.json:
+    json_abs = os.path.abspath(args.json)
+    if not os.path.isfile(json_abs):
+        sys.exit(f'JSON not found: {json_abs}')
+    config_path = os.path.dirname(json_abs)
+else:
+    dataset_dir = args.dataset or os.path.join(DATA_DIR,
+                  'archive_may13', 'all_in_one_array', 'output')
+    all_entries = sorted(
+        os.path.join(dataset_dir, e)
+        for e in os.listdir(dataset_dir)
+        if os.path.isdir(os.path.join(dataset_dir, e))
+           and os.path.isfile(os.path.join(dataset_dir, e, 'design_opt_final.json'))
+    )
+    if not all_entries:
+        sys.exit(f'No config dirs found in {dataset_dir}')
+    if args.config_idx >= len(all_entries):
+        sys.exit(f'--config_idx {args.config_idx} out of range '
+                 f'(0…{len(all_entries) - 1}; {len(all_entries)} configs found)')
+    config_path = all_entries[args.config_idx]
+
+entry     = os.path.basename(config_path)
+json_path = os.path.abspath(args.json) if args.json else os.path.join(config_path, 'design_opt_final.json')
+# each phi slice gets its own subdirectory so slice.dat and slice.grid stay together
+# (Dataset.loadtxt resolves slice.grid relative to the .dat file's directory)
+slice_dir = os.path.join(OUTPUT_BASE, entry, 'phi_data', dat_tag)
+dat_out   = os.path.join(slice_dir, 'slice.dat')
+
+print(f'Config   : {entry}')
+print(f'Phi slice: {args.phi_idx}/{args.n_phi - 1}  '
+      f'({phi_rad:.4f} rad = {phi_deg:.2f}°)')
+print(f'Output   : {dat_out}')
+
+if not args.no_skip and os.path.isfile(dat_out):
+    print('[skip] .dat already exists — pass --no_skip to recompute')
+    sys.exit(0)
+
+# ── imports ───────────────────────────────────────────────────────────────────
+from simsopt._core import load as simsopt_load
+from simsopt.geo   import SurfaceXYZTensorFourier
+from flare         import model, tasks
+from moose.data    import Dataset
+from moose.grids   import R3grid
+from moose.tools   import remove_nodes2d
+from moose.geometry import Polygon2d
+from moose.geometry.surfaces.torosurf import Torosurf
+
+# ── load simsopt JSON ─────────────────────────────────────────────────────────
+print('Loading JSON ...')
+data    = simsopt_load(json_path)
+bs_surf = data[0][0] if isinstance(data[0], (list, tuple)) else data[0]
+bs   = bs_surf.biotsavart
+surf = bs_surf.surface
+nfp  = surf.nfp
+print(f'  nfp={nfp},  mpol={surf.mpol}  ntor={surf.ntor}')
+
+surf_hi = SurfaceXYZTensorFourier(
+    mpol=surf.mpol, ntor=surf.ntor, nfp=surf.nfp, stellsym=surf.stellsym,
+    quadpoints_phi=np.linspace(0, 1, 128, endpoint=False),
+    quadpoints_theta=np.linspace(0, 1, 256, endpoint=False))
+surf_hi.x = surf.x.copy()
+gamma       = surf_hi.gamma()           # (128, 256, 3)
+phis_deg_hi = np.linspace(0, 360, 128, endpoint=False)
+
+# ── vessel: bounds for mgrid domain ──────────────────────────────────────────
+if args.vessel == 'json':
+    sys.path.insert(0, SCRIPT_DIR)
+    from vessel_utils import vessel_kisslinger_from_json
+    vessel_ks = os.path.join(OUTPUT_BASE, entry, 'vessel_from_json.kisslinger')
+    if not os.path.isfile(vessel_ks):
+        os.makedirs(os.path.dirname(vessel_ks), exist_ok=True)
+        vessel_kisslinger_from_json(data, vessel_ks)
+    VESSEL_FILE = vessel_ks
+
+vessel = Torosurf.loadtxt(VESSEL_FILE, units='cm')
+vc0 = vessel.rzslice(0.0, units='m').nodes
+mgrid_margin = 0.10
+Rlo0, Rhi0 = vc0[:, 0].min(), vc0[:, 0].max()
+Zlo0, Zhi0 = vc0[:, 1].min(), vc0[:, 1].max()
+rmin = Rlo0 - mgrid_margin * (Rhi0 - Rlo0);  rmax = Rhi0 + mgrid_margin * (Rhi0 - Rlo0)
+zmin = Zlo0 - mgrid_margin * (Zhi0 - Zlo0);  zmax = Zhi0 + mgrid_margin * (Zhi0 - Zlo0)
+
+# ── compute and trace in an isolated tmpdir ───────────────────────────────────
+with tempfile.TemporaryDirectory(prefix='cl_compute_') as tmpdir:
+    orig_cwd = os.getcwd()
+    os.chdir(tmpdir)
+
+    # generate mgrid
+    print(f'Generating mgrid  (nr={args.nr}, nz={args.nz}, nphi={args.nphi}) ...',
+          end='', flush=True)
+    bs.to_mgrid('mgrid.nc', nr=args.nr, nz=args.nz, nphi=args.nphi,
+                rmin=rmin, rmax=rmax, zmin=zmin, zmax=zmax, nfp=nfp)
+    print('  done')
+
+    # vessel contour at this phi
+    vessel_contour = vessel.rzslice(phi_deg, units='m')
+    vc = vessel_contour.nodes
+    Rlo_s, Rhi_s = vc[:, 0].min(), vc[:, 0].max()
+    Zlo_s, Zhi_s = vc[:, 1].min(), vc[:, 1].max()
+    gmargin = 0.05
+    Rlo_g = Rlo_s - gmargin * (Rhi_s - Rlo_s);  Rhi_g = Rhi_s + gmargin * (Rhi_s - Rlo_s)
+    Zlo_g = Zlo_s - gmargin * (Zhi_s - Zlo_s);  Zhi_g = Zhi_s + gmargin * (Zhi_s - Zlo_s)
+
+    # LCFS polygon
+    lcfs_polygon = None
+    try:
+        idx_hi = np.argmin(np.abs(phis_deg_hi - phi_deg))
+        lcfs_r = np.sqrt(gamma[idx_hi, :, 0]**2 + gamma[idx_hi, :, 1]**2)
+        lcfs_z = gamma[idx_hi, :, 2]
+        lcfs_polygon = Polygon2d(np.column_stack([lcfs_r, lcfs_z]))
+    except Exception as e:
+        print(f'  LCFS warning: {e}')
+
+    # R-Z grid
+    r_pts  = np.linspace(Rlo_g, Rhi_g, args.res)
+    z_pts  = np.linspace(Zlo_g, Zhi_g, args.res)
+    rzmesh = R3grid.rzmesh(r_pts, z_pts, phi_deg)
+    rzmesh.domain = remove_nodes2d(rzmesh.domain,
+                                   remove_inside=lcfs_polygon,
+                                   remove_outside=vessel_contour)
+    n_nodes = rzmesh.domain.nodes.shape[0]
+    rzmesh.savetxt('slice.grid')
+
+    # flare model + trace
+    boundary = {'wall': model.Torosurf(VESSEL_FILE,
+                                       stellarator_symmetry=True, units='cm')}
+    equi3d   = model.Equi3d_Mgrid('mgrid.nc', amplitudes=np.ones(1))
+    model.init(boundary, equi3d)
+
+    print(f'Tracing  phi={phi_deg:.2f}°   {n_nodes:,} nodes ...', end='', flush=True)
+    tasks.fieldline_connection('slice.grid', args.maxlen,
+                               output='slice.dat', ierr=True)
+    print('  done')
+
+    # persist result — copy both files so Dataset.loadtxt can find slice.grid
+    os.makedirs(slice_dir, exist_ok=True)
+    shutil.copy2('slice.dat',  os.path.join(slice_dir, 'slice.dat'))
+    shutil.copy2('slice.grid', os.path.join(slice_dir, 'slice.grid'))
+    os.chdir(orig_cwd)
+
+print(f'Saved → {slice_dir}/')
