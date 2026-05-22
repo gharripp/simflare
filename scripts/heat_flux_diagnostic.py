@@ -47,6 +47,8 @@ from firefly        import tasks    as firefly_tasks
 from simsopt._core import load as simsopt_load
 from simsopt.geo   import SurfaceXYZTensorFourier
 
+from vessel_utils import vessel_kisslinger_from_json
+
 import matplotlib as mpl
 
 
@@ -229,11 +231,9 @@ phis_deg = np.linspace(0, 360, 128, endpoint=False)
 
 # ── load/generate vessel ───────────────────────────────────────────────────────
 if args.vessel == 'json':
-    _pp = _find_vessel_sdf(data)
-    if _pp is None:
-        raise RuntimeError('--vessel json: no vessel SDF found in JSON.')
-    VESSEL_FILE = _sdf_to_kisslinger(
-        _pp, os.path.join(OUTPUT_DIR, 'vessel_from_json_ks.kisslinger'))
+    print('\nExtracting vessel from JSON PillPipeSDF')
+    VESSEL_FILE = os.path.join(OUTPUT_DIR, 'vessel_from_json.kisslinger')
+    vessel_kisslinger_from_json(data, VESSEL_FILE)
     VESSEL_UNITS = 'cm'
 
 vessel = Torosurf.loadtxt(VESSEL_FILE, units=VESSEL_UNITS)

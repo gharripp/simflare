@@ -48,6 +48,8 @@ from firefly        import tasks    as firefly_tasks
 from simsopt._core import load as simsopt_load
 from simsopt.geo   import SurfaceXYZTensorFourier
 
+from vessel_utils import vessel_kisslinger_from_json
+
 import matplotlib as mpl
 
 # ── paths ─────────────────────────────────────────────────────────────────────
@@ -261,20 +263,9 @@ print(f'  nfp={nfp},  {_count_coils(bs)} coils,  surface mpol={surf.mpol} ntor={
 
 # ── load/generate vessel ───────────────────────────────────────────────────────
 if args.vessel == 'json':
-    _pp = _find_vessel_sdf(data)
-    if _pp is None:
-        raise RuntimeError(
-            f'--vessel json: no vessel SDF ({", ".join(_SDF_CLASSES)}) found in JSON.\n'
-            f'This JSON does not embed a vessel.  Re-run with a file-based vessel, e.g.:\n'
-            f'  --vessel origami\n'
-            f'  --vessel extended\n'
-            f'  --vessel big_torus\n'
-            f'  --vessel even_bigger_torus')
-    cls_name = type(_pp).__name__
-    params_str = ', '.join(f'{n}={v:.3f}' for n, v in zip(_pp.local_full_dof_names, _pp.local_full_x))
-    print(f'\nExtracting vessel from JSON {cls_name}  ({params_str})')
-    VESSEL_FILE = _sdf_to_kisslinger(
-        _pp, os.path.join(OUTPUT_DIR, 'vessel_from_json_ks.kisslinger'))
+    print('\nExtracting vessel from JSON PillPipeSDF')
+    VESSEL_FILE = os.path.join(OUTPUT_DIR, 'vessel_from_json.kisslinger')
+    vessel_kisslinger_from_json(data, VESSEL_FILE)
     VESSEL_UNITS = 'cm'
 
 vessel = Torosurf.loadtxt(VESSEL_FILE, units=VESSEL_UNITS)
