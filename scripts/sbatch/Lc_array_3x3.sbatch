@@ -27,7 +27,7 @@
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=32G
 #SBATCH --array=0-8          # single: 0-N_PHI-1 │ dataset: 0-(N_CONFIGS*N_PHI-1)
-#SBATCH --time=04:00:00
+#SBATCH --time=12:00:00
 
 # ── USER CONFIGURATION — defaults used when run standalone; overridden by Lc_3x3.sbatch ──
 MODE="${LC_MODE:-single}"

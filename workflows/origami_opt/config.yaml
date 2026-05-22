@@ -1,0 +1,59 @@
+# ──────────────────────────────────────────────────────────────
+# Origami-vessel optimisation — shared configuration
+# Based on star_lite_design/convert/designA_after_scaled.yaml
+# ──────────────────────────────────────────────────────────────
+
+# Physics targets & thresholds
+IOTAS_TARGET:
+  - 0.17
+  - 0.13
+  - 0.26
+  - 0.37
+MAJOR_RADIUS_TARGET:              0.5       # metres
+MODB_TARGET:                      0.0875    # Tesla
+CURRENT_THRESHOLD:                60000.0   # Amperes (60 kA)
+COIL_MINOR_RADIUS:                0.054     # metres
+
+# Coil geometry thresholds
+COIL_TO_COIL_THRESHOLD:           0.15      # metres
+COIL_TO_VESSEL_THRESHOLD:         0.06      # metres  (>= coil minor radius)
+CURVATURE_THRESHOLD:              8.6705190086
+MEAN_SQUARED_CURVATURE_THRESHOLD: 20.0
+LENGTH_THRESHOLD:                 4.0       # metres
+
+# Penalty weights (initial values; adaptive loop multiplies by 10 on violation)
+IOTAS_WEIGHT:                     10000.0
+MAJOR_RADIUS_WEIGHT:              1000000.0
+COIL_TO_COIL_WEIGHT:              10000000.0
+COIL_TO_VESSEL_WEIGHT:            10.0      # starts small; grows under pressure
+CURVATURE_WEIGHT:                 0.001
+MEAN_SQUARED_CURVATURE_WEIGHT:    0.01
+LENGTH_WEIGHT:                    1000.0
+BOOZER_RESIDUAL_WEIGHT:           1000000.0
+MODB_WEIGHT:                      10000000.0
+ARCLENGTH_WEIGHT:                 100.0
+CURRENT_WEIGHT:                   1000000.0
+VESSEL_SIZE_WEIGHT:               10.0      # reward for larger torus (stage 1)
+
+# ──────────────────────────────────────────────────────────────
+# Origami vessel parameters
+# ──────────────────────────────────────────────────────────────
+
+# Polygon cross-section
+N_SIDES:         6      # 6 = hexagonal, 8 = octagonal, etc.
+N_FOURIER_MODES: 2      # toroidal Fourier modes for r(phi) and kappa(phi)
+NFP:             2      # number of field periods (Star_Lite nfp = 2)
+
+# Stage 1 — smooth torus initial values and bounds
+TORUS_R_INIT:    0.20   # minor radius (apothem)
+TORUS_R_MIN:     0.05
+TORUS_R_MAX:     0.40
+TORUS_R0_INIT:   0.50   # major radius
+TORUS_R0_MIN:    0.30
+TORUS_R0_MAX:    0.70
+
+# Stage 3 — origami vessel additional DOF bounds
+ORIGAMI_KAPPA_INIT:       1.0   # elongation kappa_0 = 1 → circular start
+ORIGAMI_KAPPA_MIN:        0.5
+ORIGAMI_KAPPA_MAX:        3.0
+ORIGAMI_FOURIER_AMP_MAX:  0.1   # |r_k|, |kappa_k| <= this value

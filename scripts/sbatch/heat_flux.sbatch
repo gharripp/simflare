@@ -26,7 +26,7 @@ python scripts/heat_flux.py \
     --n0 1e19 \
     --T0 10 \
     --chi 1.0 \
-    --nparticles 50000 \
+    --nparticles 10000 \
     --nr 128 \
     --nz 128 \
     --nphi 64 \
@@ -36,7 +36,7 @@ python scripts/heat_flux.py \
     --sol-inner 0.001 \
     --sol-outer 0.003 \
     --phi-ref 0.0 \
-    --dphi 0.5 \
+    --dphi 2.5 \
     --dl 0.01 \
     --vessel even_bigger_torus
 

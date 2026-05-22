@@ -17,6 +17,9 @@ echo ""
 source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
 conda activate /data/common/raffael.wendlinger/envs/simflare
 
+# Force Python to flush print() immediately (so messages appear in .out even if FLARE crashes)
+export PYTHONUNBUFFERED=1
+
 echo "Python: $(which python) $(python --version)"
 echo ""
 

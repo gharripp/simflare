@@ -5,15 +5,34 @@ A stellarator design workspace combining [SIMSOPT](https://github.com/hiddenSymm
 ## Repository Structure
 
 ```
-SIMSOPT_Playgrund/
-├── flare/              # Field Line Analysis and Reconstruction Environment
-├── firefly/            # Heat-load proxy extension for FLARE
-├── moose/              # Multi-purpose Object Oriented Scientific Extension library
-├── simsopt/            # Stellarator optimization framework (personal fork)
-├── star_lite_design/   # Star_Lite coil/plasma design scripts
-├── scripts/            # Utility scripts (geometry conversion, particle tracing, …)
-├── data/               # FLARE database for this project (simflare database)
-└── output/             # Optimization output files
+simflare/
+├── src/                    # Shared Python utility modules (added to sys.path via .pth)
+│   ├── preprocessing/      # simsopt_io, vessel, kisslinger, mgrid
+│   ├── analysis/           # connection_length, heat_flux (FLARE/Firefly wrappers)
+│   ├── plotting/           # figure helpers
+│   └── run/                # run directory management
+│
+├── workflows/              # High-level pipeline scripts + their sbatch files
+│   ├── connection_length/sbatch/   # lc_3x3.sh, lc_3x3_compute.sbatch, …
+│   ├── heat_flux/sbatch/
+│   └── origami_opt/        # Raffi's origami vessel optimisation scripts
+│
+├── scripts/                # Legacy analysis scripts (backward-compatible, unchanged)
+│   └── sbatch/             # Existing SLURM job templates
+│
+├── ext/                    # External libraries (cloned separately, built into conda env)
+│   ├── flare/              # Field Line Analysis and Reconstruction Environment
+│   ├── firefly/            # Heat-load proxy extension for FLARE
+│   ├── moose/              # Multi-purpose Object Oriented Scientific Extension library
+│   ├── simsopt/            # Stellarator optimization framework (personal fork)
+│   └── star_lite_design/   # Star_Lite coil/plasma design scripts
+│
+├── runs/                   # Per-run output directories (gitignored)
+│   ├── connection_length/
+│   └── heat_flux/
+│
+├── data/                   # FLARE database for this project (gitignored, on /data/common)
+└── output/                 # Legacy output tree (gitignored)
 ```
 
 ## Prerequisites
@@ -44,22 +63,24 @@ git clone <this-repo-url> SIMSOPT_Playgrund
 cd SIMSOPT_Playgrund
 ```
 
-Clone the four subprojects into the workspace root:
+Clone the subprojects into `ext/`:
 ```bash
+mkdir -p ext
+
 # FLARE — field line tracer and magnetic mesh generator
-git clone https://gitlab.com/hfrerichs/flare.git flare
+git clone https://gitlab.com/hfrerichs/flare.git ext/flare
 
 # MOOSE — scientific library that FLARE depends on
-git clone https://gitlab.com/hfrerichs/moose.git moose
+git clone https://gitlab.com/hfrerichs/moose.git ext/moose
 
 # SIMSOPT — personal fork (adds Star_Lite-specific patches)
-git clone https://github.com/RafWen98/simsopt.git simsopt
+git clone https://github.com/RafWen98/simsopt.git ext/simsopt
 
 # Star_Lite design scripts
-git clone https://github.com/mishapadidar/star_lite_design.git star_lite_design
+git clone https://github.com/mishapadidar/star_lite_design.git ext/star_lite_design
 
 # Firefly — heat-load proxy extension for FLARE
-git clone https://gitlab.com/hfrerichs/firefly.git firefly
+git clone https://gitlab.com/hfrerichs/firefly.git ext/firefly
 ```
 
 ---
@@ -148,7 +169,7 @@ MOOSE is a Fortran/C library that FLARE depends on. It must be built and install
 ```bash
 conda activate simflare
 
-cd moose
+cd ext/moose
 mkdir -p build && cd build
 
 cmake .. \
@@ -159,7 +180,7 @@ cmake .. \
 cmake --build . -j$(nproc)
 cmake --install .
 
-cd ../..
+cd ../../..
 ```
 
 Verify the installation:
@@ -174,7 +195,7 @@ ls $CONDA_PREFIX/lib/cmake/MOOSE/   # should contain moose-config.cmake
 FLARE discovers MOOSE automatically via the CMake config installed in the previous step.
 
 ```bash
-cd flare
+cd ext/flare
 mkdir -p build && cd build
 
 cmake .. \
@@ -185,7 +206,7 @@ cmake .. \
 cmake --build . -j$(nproc)
 cmake --install .
 
-cd ../..
+cd ../../..
 ```
 
 Verify:
@@ -200,7 +221,7 @@ flare -h   # should print the FLARE usage message
 Firefly is a heat-load proxy extension that builds on top of FLARE and MOOSE. It must be built after both MOOSE and FLARE are installed.
 
 ```bash
-cd firefly
+cd ext/firefly
 mkdir -p build && cd build
 
 cmake .. \
@@ -212,7 +233,7 @@ cmake .. \
 cmake --build . -j$(nproc)
 cmake --install .
 
-cd ../..
+cd ../../..
 ```
 
 > The libcurl version-info warnings printed by cmake are harmless and can be ignored.
@@ -230,7 +251,7 @@ Install the local SIMSOPT fork in editable mode so that changes to the source ar
 
 ```bash
 conda activate simflare
-pip install -e ./simsopt
+pip install -e ./ext/simsopt
 ```
 
 Verify:
@@ -242,16 +263,26 @@ python -c "import simsopt; print(simsopt.__version__)"
 
 ## 7 — Add the workspace to the Python path
 
-This makes `star_lite_design` and the top-level `scripts/` importable as Python packages without any further installation:
+This makes `star_lite_design`, `scripts/`, and the `src/` modules importable without installation:
 
 ```bash
 SITE_PKG=$(python -c "import site; print(site.getsitepackages()[0])")
-echo "$PWD" > "$SITE_PKG/simsopt_playground.pth"
+cat > "$SITE_PKG/simsopt_playground.pth" << EOF
+$PWD
+$PWD/ext
+$PWD/src
+EOF
 ```
+
+The three entries add:
+- `$PWD` → repo root (keeps existing `scripts/` imports working)
+- `$PWD/ext` → `import star_lite_design` finds `ext/star_lite_design/`
+- `$PWD/src` → `from preprocessing.simsopt_io import load_design` etc.
 
 Verify:
 ```bash
-python -c "import star_lite_design; print('OK')"
+python -c "import star_lite_design; print('star_lite_design OK')"
+python -c "from preprocessing.simsopt_io import load_design; print('src/ OK')"
 ```
 
 ---

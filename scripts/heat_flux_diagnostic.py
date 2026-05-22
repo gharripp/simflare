@@ -429,10 +429,46 @@ mmesh_tasks[3] = False   # subtask 4 requires divertor plate config — skip
 mmesh_tasks[4] = False
 mmesh_tasks[5] = False
 
+def _report_mmesh_stats(nc_path):
+    """Open mmesh netCDF and print tube count statistics."""
+    try:
+        import netCDF4 as nc
+        ds = nc.Dataset(nc_path, 'r')
+        ntubes = None
+        nphi   = None
+        n_incomplete = None
+        for vname in ds.dimensions:
+            if 'tube' in vname.lower():
+                ntubes = ds.dimensions[vname].size
+            if vname.lower() in ('nphi', 'phi'):
+                nphi = ds.dimensions[vname].size
+        for vname in ds.variables:
+            if 'tube' in vname.lower() and ntubes is None:
+                ntubes = ds.variables[vname].shape[0]
+        # check for a status or complete flag if it exists
+        for vname in ds.variables:
+            v = ds.variables[vname]
+            if 'status' in vname.lower() or 'complete' in vname.lower():
+                arr = v[:]
+                n_incomplete = int(np.sum(arr == 0))
+        ds.close()
+        if ntubes is not None:
+            print(f'  Tube count in mesh: {ntubes:,}', end='')
+            if nphi is not None:
+                print(f'  (nphi={nphi})', end='')
+            print()
+        if n_incomplete is not None and ntubes is not None:
+            pct = 100.0 * n_incomplete / max(ntubes, 1)
+            print(f'  Incomplete/wall-terminated tubes: {n_incomplete:,} / {ntubes:,} = {pct:.1f}%')
+    except Exception as e:
+        print(f'  (tube stats unavailable: {e})')
+
+
 mmesh_ok = False
 if not _mmesh_params_changed():
     active_mmesh = _active_mmesh_file()
     print(f'\n[Step 3] Using cached mmesh: {os.path.basename(active_mmesh)}')
+    _report_mmesh_stats(active_mmesh)
     mmesh_ok = True
 else:
     print(f'\n[Step 3] Generating magnetic mesh '
@@ -441,14 +477,20 @@ else:
     print('  MmeshParameters:')
     for line in mmesh_params.splitlines()[1:-1]:
         print(f'    {line.strip()}')
+    print('  NOTE: mmesh generation runs inside FLARE (Fortran). It prints')
+    print('  "INCOMPLETE TUBE" lines for wall-terminating flux tubes — these')
+    print('  are normal for SOL meshes. This step typically takes 10-60 min.')
+    print('  ---- FLARE output starts below ----')
     try:
         flare_mmesh.generator(mmesh_params, mmesh_tasks)
+        print('  ---- FLARE output ends ----')
         with open(MMESH_TAG_FILE, 'w') as f:
             f.write(MMESH_TAG)
         active_mmesh = _active_mmesh_file()
         if active_mmesh is None:
             raise RuntimeError('generator ran but neither mmesh.nc nor mmesh_error.nc was created')
         print(f'  Mesh saved as: {os.path.basename(active_mmesh)}')
+        _report_mmesh_stats(active_mmesh)
         # FLARE saves mmesh_error.nc (not mmesh.nc) when tubes hit the wall,
         # which is always the case for SOL meshes — this is expected.
         if active_mmesh == MMESH_FILE_ERR:
@@ -457,6 +499,9 @@ else:
     except Exception as e:
         print(f'\n  [FAILED] mmesh generation: {e}')
         print('  Saving what was computed before failure ...')
+        active_mmesh = _active_mmesh_file()
+        if active_mmesh is not None:
+            _report_mmesh_stats(active_mmesh)
         active_mmesh = None
 
 # ── visualize the magnetic mesh (if available) ────────────────────────────────
@@ -584,9 +629,12 @@ else:
     print(f'\nUsing cached PFC: pfc.nc')
 
 # ── initialize firefly workspace ───────────────────────────────────────────────
-print(f'\nInitializing firefly workspace ...')
+print(f'\nInitializing Firefly workspace from {os.path.basename(active_mmesh)} ...')
+print('  (this reads the mmesh and builds particle transport structures)')
 firefly_geometry.init_workspace(os.path.basename(active_mmesh))
+print('  Workspace initialised.')
 firefly_geometry.set_pfc('pfc.nc')
+print('  PFC geometry loaded.')
 
 # ─────────────────────────────────────────────────────────────────────────────
 # STEP 4 — heat load proxy and output plots
@@ -595,6 +643,8 @@ hload_output = f'heat_load_proxy_{file_tag}.nc'
 print(f'\n[Step 4] Running heat_load_proxy '
       f'(n0={args.n0:.1e}, T0={args.T0:.0f} eV, '
       f'chi={args.chi:.1f}, N={args.nparticles:,}) ...')
+print('  NOTE: Firefly traces test particles through the SOL. Progress is')
+print('  printed by the Fortran layer below. This can take several minutes.')
 
 if os.path.exists(hload_output):
     print(f'  Using cached: {hload_output}')

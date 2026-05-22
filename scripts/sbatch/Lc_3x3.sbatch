@@ -25,6 +25,7 @@
 export LC_MODE="single"     # "single" → LC_JSON  │  "dataset" → LC_DATASET
 
 export LC_JSON="/data/common/raffael.wendlinger/data/jellyfish/singular.json"
+#export LC_JSON="/data/common/raffael.wendlinger/data/star_flake/star_flake.json"
 export LC_DATASET="/data/common/raffael.wendlinger/data/archive_may13/all_in_one_array/output"
 
 # dataset mode: total number of config folders in LC_DATASET (update if it changes)

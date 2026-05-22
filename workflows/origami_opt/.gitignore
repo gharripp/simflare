@@ -1,0 +1,4 @@
+output_origami/
+output_torus/
+__pycache__/
+*.pyc

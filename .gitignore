@@ -2,10 +2,11 @@
 CLAUDE.local.md
 data
 output
+runs
+__pycache__
+*.pyc
+*.pyo
 
-simsopt
-flare
-firefly
-moose
-star_lite_design
-star_lite_design_raffi
+# external libraries (built/installed separately, not tracked)
+ext/
+star_lite_design_raffi/
