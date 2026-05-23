@@ -34,9 +34,6 @@ NZ="${LC_NZ:-128}"
 NPHI="${LC_NPHI:-64}"
 RES="${LC_RES:-256}"
 MAXLEN="${LC_MAXLEN:-50}"
-OUTDIR="${USER_DATA}/simflare/runs/connection_length/lc_3x3_${SLURM_ARRAY_JOB_ID}"
-
-mkdir -p "${OUTDIR}/phi_data"
 
 # ── environment ───────────────────────────────────────────────────────────────
 source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
@@ -50,7 +47,6 @@ echo "Python:  $(which python)"
 echo "JSON:    ${JSON_PATH}"
 echo "Vessel:  ${VESSEL}"
 echo "phi_idx: ${SLURM_ARRAY_TASK_ID} / ${N_PHI}"
-echo "outdir:  ${OUTDIR}"
 echo ""
 
 # ── compute ───────────────────────────────────────────────────────────────────
@@ -64,7 +60,6 @@ python scripts/connection_length_grid_compute.py \
     --nr      "${NR}"                  \
     --nz      "${NZ}"                  \
     --nphi    "${NPHI}"                \
-    --outdir  "${OUTDIR}"              \
     --no_skip
 
 status=$?
