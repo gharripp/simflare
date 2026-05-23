@@ -64,6 +64,9 @@ parser.add_argument('--n_phi',  type=int,   default=9,
                     help='Total phi slices spanning 0→π/2 (must match plot script; default: 9)')
 parser.add_argument('--no_skip', action='store_true',
                     help='Recompute even if the .dat already exists')
+parser.add_argument('--outdir', default=None, metavar='DIR',
+                    help='Output root directory for this run (default: output/connection_length_grid/<entry>). '
+                         'When set, all phi_data/, vessel file and logs land here instead.')
 args = parser.parse_args()
 
 if args.phi_idx < 0 or args.phi_idx >= args.n_phi:
@@ -108,9 +111,10 @@ else:
 
 entry     = os.path.basename(config_path)
 json_path = os.path.abspath(args.json) if args.json else os.path.join(config_path, 'design_opt_final.json')
+out_base  = args.outdir if args.outdir else os.path.join(OUTPUT_BASE, entry)
 # each phi slice gets its own subdirectory so slice.dat and slice.grid stay together
 # (Dataset.loadtxt resolves slice.grid relative to the .dat file's directory)
-slice_dir = os.path.join(OUTPUT_BASE, entry, 'phi_data', dat_tag)
+slice_dir = os.path.join(out_base, 'phi_data', dat_tag)
 dat_out   = os.path.join(slice_dir, 'slice.dat')
 
 print(f'Config   : {entry}')
@@ -153,7 +157,7 @@ phis_deg_hi = np.linspace(0, 360, 128, endpoint=False)
 if args.vessel == 'json':
     sys.path.insert(0, SCRIPT_DIR)
     from vessel_utils import vessel_kisslinger_from_json
-    vessel_ks = os.path.join(OUTPUT_BASE, entry, 'vessel_from_json.kisslinger')
+    vessel_ks = os.path.join(out_base, 'vessel_from_json.kisslinger')
     if not os.path.isfile(vessel_ks):
         os.makedirs(os.path.dirname(vessel_ks), exist_ok=True)
         vessel_kisslinger_from_json(data, vessel_ks)

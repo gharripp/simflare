@@ -73,6 +73,9 @@ parser.add_argument('--first10', action='store_true',
                     help='Process only the first 10 configs')
 parser.add_argument('--no_skip', action='store_true',
                     help='Re-plot even if the PNG already exists')
+parser.add_argument('--outdir', default=None, metavar='DIR',
+                    help='Output root directory for this run (default: output/connection_length_grid/<entry>). '
+                         'Must match the --outdir used during compute.')
 args = parser.parse_args()
 
 DATASET_DIR = args.dataset or os.path.join(DATA_DIR,
@@ -139,7 +142,7 @@ nrows = int(np.ceil(args.n_phi / ncols))
 for i_cfg, config_path in enumerate(config_dirs):
     entry     = os.path.basename(config_path)
     json_path = os.path.abspath(args.json) if args.json else os.path.join(config_path, 'design_opt_final.json')
-    out_dir   = os.path.join(OUTPUT_BASE, entry)
+    out_dir   = args.outdir if args.outdir else os.path.join(OUTPUT_BASE, entry)
     out_png   = os.path.join(out_dir, f'Lc_{entry}_{res_tag}.png')
     phi_dir   = os.path.join(out_dir, 'phi_data')
 

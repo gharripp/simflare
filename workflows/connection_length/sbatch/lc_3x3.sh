@@ -25,22 +25,35 @@ export LC_NPHI="${LC_NPHI:-64}"
 export LC_RES="${LC_RES:-256}"
 export LC_MAXLEN="${LC_MAXLEN:-50}"
 
+# Derive config tag from the JSON parent folder (e.g. star_flake from .../star_flake/design.json)
+CONFIG_TAG=$(basename "$(dirname "${LC_JSON}")")
+RUNS_BASE="/data/common/raffael.wendlinger/simflare/runs/connection_length"
+
 echo "=== Submitting 3×3 Lc pipeline ==="
 echo "  JSON:    ${LC_JSON}"
+echo "  Config:  ${CONFIG_TAG}"
 echo "  Vessel:  ${LC_VESSEL}"
 echo "  mgrid:   ${LC_NR}×${LC_NZ}×${LC_NPHI}"
 echo "  res:     ${LC_RES}  maxlen: ${LC_MAXLEN}m  n_phi: ${LC_N_PHI}"
 echo ""
 
+# Pass --output dynamically so logs land in the same named run dir as the data.
+# %A = array job ID (resolved by SLURM when opening the file).
 COMPUTE_JOB=$(sbatch --parsable \
+    --output="${RUNS_BASE}/lc_3x3_${CONFIG_TAG}_%A/slurm_%A_%a.out" \
+    --error="${RUNS_BASE}/lc_3x3_${CONFIG_TAG}_%A/slurm_%A_%a.err" \
     workflows/connection_length/sbatch/lc_3x3_compute.sbatch)
 echo "  Compute job submitted: ${COMPUTE_JOB}"
 
 export LC_COMPUTE_JOB_ID="${COMPUTE_JOB}"
+export LC_OUTDIR="${RUNS_BASE}/lc_3x3_${CONFIG_TAG}_${COMPUTE_JOB}"
+
 PLOT_JOB=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JOB} \
+    --output="${LC_OUTDIR}/slurm_plot_%j.out" \
+    --error="${LC_OUTDIR}/slurm_plot_%j.err" \
     workflows/connection_length/sbatch/lc_3x3_plot.sbatch)
 echo "  Plot job submitted:    ${PLOT_JOB}  (depends on ${COMPUTE_JOB})"
 echo ""
-echo "Output: runs/connection_length/lc_3x3_${COMPUTE_JOB}/"
+echo "Output: runs/connection_length/lc_3x3_${CONFIG_TAG}_${COMPUTE_JOB}/"
 echo "Monitor: squeue -u \$USER"

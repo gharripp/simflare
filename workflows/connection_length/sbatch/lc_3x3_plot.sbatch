@@ -30,6 +30,8 @@ NPHI="${LC_NPHI:-64}"
 RES="${LC_RES:-256}"
 MAXLEN="${LC_MAXLEN:-50}"
 COMPUTE_JOB_ID="${LC_COMPUTE_JOB_ID:-}"     # set automatically by lc_3x3.sh
+CONFIG_TAG=$(basename "$(dirname "${JSON_PATH}")")
+OUTDIR="${LC_OUTDIR:-${USER_DATA}/simflare/runs/connection_length/lc_3x3_${CONFIG_TAG}_${COMPUTE_JOB_ID}}"
 
 # ── environment ───────────────────────────────────────────────────────────────
 source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
@@ -40,6 +42,7 @@ echo "Host:    $(hostname)"
 echo "Date:    $(date)"
 echo "JSON:    ${JSON_PATH}"
 echo "Vessel:  ${VESSEL}"
+echo "outdir:  ${OUTDIR}"
 echo ""
 
 # ── plot ──────────────────────────────────────────────────────────────────────
@@ -51,7 +54,8 @@ python scripts/connection_length_grid_plot.py \
     --res    "${RES}"       \
     --nr     "${NR}"        \
     --nz     "${NZ}"        \
-    --nphi   "${NPHI}"
+    --nphi   "${NPHI}"      \
+    --outdir "${OUTDIR}"
 
 status=$?
 echo ""

@@ -11,6 +11,8 @@
 # ══════════════════════════════════════════════════════════════════════════════
 
 # ── SLURM directives ──────────────────────────────────────────────────────────
+# NOTE: --output/--error are set dynamically by lc_3x3.sh so the config name
+# appears in the path. When submitting directly, logs go to a fallback location.
 #SBATCH --job-name=lc_3x3_compute
 #SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/connection_length/lc_3x3_%A/slurm_%A_%a.out
 #SBATCH --error=/data/common/raffael.wendlinger/simflare/runs/connection_length/lc_3x3_%A/slurm_%A_%a.err
@@ -34,6 +36,11 @@ NZ="${LC_NZ:-128}"
 NPHI="${LC_NPHI:-64}"
 RES="${LC_RES:-256}"
 MAXLEN="${LC_MAXLEN:-50}"
+# Derive config tag from the JSON parent folder name (e.g. "star_flake")
+CONFIG_TAG=$(basename "$(dirname "${JSON_PATH}")")
+OUTDIR="${LC_OUTDIR:-${USER_DATA}/simflare/runs/connection_length/lc_3x3_${CONFIG_TAG}_${SLURM_ARRAY_JOB_ID}}"
+
+mkdir -p "${OUTDIR}/phi_data"
 
 # ── environment ───────────────────────────────────────────────────────────────
 source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
@@ -47,6 +54,7 @@ echo "Python:  $(which python)"
 echo "JSON:    ${JSON_PATH}"
 echo "Vessel:  ${VESSEL}"
 echo "phi_idx: ${SLURM_ARRAY_TASK_ID} / ${N_PHI}"
+echo "outdir:  ${OUTDIR}"
 echo ""
 
 # ── compute ───────────────────────────────────────────────────────────────────
@@ -60,6 +68,7 @@ python scripts/connection_length_grid_compute.py \
     --nr      "${NR}"                  \
     --nz      "${NZ}"                  \
     --nphi    "${NPHI}"                \
+    --outdir  "${OUTDIR}"              \
     --no_skip
 
 status=$?
