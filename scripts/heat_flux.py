@@ -36,9 +36,12 @@ import pandas as pd
 # ── flare imports ─────────────────────────────────────────────────────────────
 from flare        import model, tasks
 from flare        import mmesh as flare_mmesh
+from flare.mmesh.unstructured import Mmesh
 from moose.data   import Dataset
 from moose.geometry import Polygon2d, Hypersurf3d
 from moose.geometry.surfaces.torosurf import Torosurf
+from matplotlib.lines import Line2D
+from matplotlib.collections import LineCollection
 
 # ── firefly imports ────────────────────────────────────────────────────────────
 from firefly        import geometry as firefly_geometry
@@ -94,6 +97,8 @@ parser.add_argument('--sol-outer',   type=float, default=0.005, dest='sol_outer'
                     help='Outer SOL starting offset from LCFS [m] (default: 0.005)')
 parser.add_argument('--phi-ref',     type=float, default=0.0,
                     help='Reference toroidal angle for inner boundary [deg] (default: 0)')
+parser.add_argument('--rinc',        type=float, default=0.0, dest='rinc',
+                    help='Radial increment rate for mesh layers (default: 0.0)')
 # Output resolution
 parser.add_argument('--dphi',        type=float, default=0.5,
                     help='Toroidal resolution for heat flux output mesh [deg] (default: 0.5)')
@@ -109,7 +114,7 @@ VESSEL_FILE = (None if args.vessel == 'json' else
 config_tag = os.path.basename(os.path.dirname(JSON_PATH))
 file_tag   = (f'n0={args.n0:.0e}_T0={args.T0:.0f}eV_chi={args.chi:.1f}'
               f'_N{args.nparticles}_vessel-{args.vessel}')
-OUTPUT_DIR = os.path.join(REPO_ROOT, 'output', 'heat_flux', config_tag)
+OUTPUT_DIR = os.path.join(REPO_ROOT, 'runs', 'heat_flux', config_tag)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 print(f'Output directory: {OUTPUT_DIR}')
 
@@ -392,6 +397,7 @@ else:
         f'nt = {args.nt}\n'
         f'np = {args.np_mesh}\n'
         f'delta_r = {args.delta_r:.4f}\n'
+        f'rinc = {args.rinc:.4f}\n'
         f'divmax = 0.9\n'
         f'divavg = 0.9\n'
         f'/'
@@ -400,26 +406,60 @@ else:
     for line in mmesh_params.splitlines()[1:-1]:
         print(f'    {line.strip()}')
 
-    mmesh_tasks = np.full(6, True, dtype=bool)
-    # Subtask 2 (base mesh) calls assert_equi2d — crashes for 3D equilibria.
-    # The unstructured layout builds the mesh from Poincaré curves in subtask 3.
-    mmesh_tasks[1] = False
-    # Subtasks 4-6 (neutral gas domain, plates) require plate_generator config
-    # that only exists for tokamak divertors — not needed for heat_load_proxy.
-    mmesh_tasks[3] = False
-    mmesh_tasks[4] = False
-    mmesh_tasks[5] = False
-    try:
-        flare_mmesh.generator(mmesh_params, mmesh_tasks)
-        with open(MMESH_TAG_FILE, 'w') as f:
-            f.write(MMESH_TAG)
-        print(f'  Saved: mmesh.nc')
-    except Exception as e:
-        raise RuntimeError(
-            f'Firefly magnetic mesh generation failed: {e}\n'
-            f'Try adjusting --sol-inner/--sol-outer/--phi-ref so that the '
-            f'inner boundary points are in the scrape-off layer (just outside '
-            f'the LCFS at the chosen phi_ref angle).') from e
+    # Write namelist to file so mmesh_generate_mpi.py can read it on all ranks
+    MMESH_NAMELIST = os.path.join(OUTPUT_DIR, 'mmesh_params.namelist')
+    with open(MMESH_NAMELIST, 'w') as f:
+        f.write(mmesh_params)
+
+    # Detect MPI environment: if SLURM_NTASKS > 1, offload generation to
+    # mmesh_generate_mpi.py which uses all ranks for the field-line tracing loop.
+    # With 1 task, fall back to the direct (serial) call.
+    import subprocess
+    _slurm_ntasks = int(os.environ.get('SLURM_NTASKS', '1'))
+    _script = os.path.join(SCRIPT_DIR, 'mmesh_generate_mpi.py')
+
+    if _slurm_ntasks > 1:
+        # Use mpirun (not srun): this cluster uses PMI2, and Open MPI 5.x defaults
+        # to PMIx with srun, causing 32 singletons instead of a coordinated job.
+        # mpirun reads SLURM_* env vars to find the allocated nodes automatically.
+        print(f'  Launching MPI mmesh generator ({_slurm_ntasks} ranks via mpirun) ...',
+              flush=True)
+        cmd = [
+            'mpirun', '-n', str(_slurm_ntasks),
+            'python', _script,
+            '--outdir',       OUTPUT_DIR,
+            '--mgrid',        MGRID_FILE,
+            '--vessel',       VESSEL_FILE,
+            '--vessel-units', VESSEL_UNITS,
+            '--axis',         AXIS_FILE,
+            '--params',       MMESH_NAMELIST,
+            '--tag',          MMESH_TAG,
+        ]
+        result = subprocess.run(cmd)
+        if result.returncode != 0:
+            raise RuntimeError(
+                f'MPI mmesh generation failed (exit {result.returncode}).\n'
+                f'Check SLURM logs for FLARE output. '
+                f'If you see "PMIx unreachable / singletons", the cluster PMI2 '
+                f'handshake failed — check that mpirun is on PATH and try '
+                f'SLURM_NTASKS=1 to fall back to serial generation.')
+    else:
+        # Serial fallback (e.g. interactive or single-task sbatch)
+        print('  Running serial mmesh generator (set SLURM_NTASKS>1 for MPI speedup) ...')
+        mmesh_tasks = np.full(6, True, dtype=bool)
+        mmesh_tasks[1] = False   # assert_equi2d — crashes for 3D equilibria
+        mmesh_tasks[3] = False   # divertor plates — not needed
+        mmesh_tasks[4] = False
+        mmesh_tasks[5] = False
+        try:
+            flare_mmesh.generator(mmesh_params, mmesh_tasks)
+            with open(MMESH_TAG_FILE, 'w') as f:
+                f.write(MMESH_TAG)
+            print(f'  Saved: mmesh.nc')
+        except Exception as e:
+            raise RuntimeError(
+                f'mmesh generation failed: {e}\n'
+                f'Try adjusting --sol-inner/--sol-outer/--phi-ref.') from e
 
 # ── create PFC geometry netCDF from vessel ─────────────────────────────────────
 PFC_FILE = os.path.join(OUTPUT_DIR, 'pfc.nc')
@@ -431,6 +471,110 @@ if not os.path.exists(PFC_FILE):
     print(f'  Saved: pfc.nc')
 else:
     print(f'\nUsing cached PFC geometry: pfc.nc')
+
+# ── mmesh 3×3 cross-section visualization ─────────────────────────────────────
+print('\nPlotting mmesh 3×3 cross-sections ...')
+try:
+    _mmesh = Mmesh.loadnc(MMESH_FILE)
+    _phi_arr = _mmesh.phi
+    _nphi    = int(_mmesh.nphi)
+    _N_SHOW  = 9;  _NCOLS = 3;  _NROWS = 3
+    _half_p  = 360.0 / nfp   # full field period; mmesh phi is already in [0, field_period/2]
+
+    # Exclude iphi=nphi-1: half-open interval convention → last plane always empty
+    _iphi_list = [int(round(k)) for k in np.linspace(0, _nphi - 2, _N_SHOW)]
+
+    # global limits from vessel across ALL phi slices (not just phi=0)
+    _all_vR, _all_vZ = [], []
+    for _iphi_g in _iphi_list:
+        try:
+            _vcg = vessel.rzslice(float(_phi_arr[_iphi_g]), units='m').nodes
+            _all_vR.append(_vcg[:, 0]);  _all_vZ.append(_vcg[:, 1])
+        except Exception:
+            pass
+    if _all_vR:
+        _vR_g = np.concatenate(_all_vR);  _vZ_g = np.concatenate(_all_vZ)
+        _pad_r = 0.03 * (_vR_g.max() - _vR_g.min())
+        _pad_z = 0.03 * (_vZ_g.max() - _vZ_g.min())
+        _xlim  = (float(_vR_g.min()) - _pad_r, float(_vR_g.max()) + _pad_r)
+        _ylim  = (float(_vZ_g.min()) - _pad_z, float(_vZ_g.max()) + _pad_z)
+    else:
+        _vc0   = vessel.rzslice(0.0, units='m').nodes
+        _xlim  = (float(_vc0[:, 0].min()), float(_vc0[:, 0].max()))
+        _ylim  = (float(_vc0[:, 1].min()), float(_vc0[:, 1].max()))
+
+    _cell_w = 2.79
+    _cell_h = _cell_w * (_ylim[1] - _ylim[0]) / (_xlim[1] - _xlim[0]) * 0.80
+    _lm, _rm, _tm, _bm = 0.55, 0.55, 0.75, 0.38
+    _fw = _NCOLS * _cell_w + _lm + _rm
+    _fh = _NROWS * _cell_h + _tm + _bm
+    _l = _lm / _fw;  _r = 1.0 - _rm / _fw
+    _t = 1.0 - _tm / _fh;  _b = _bm / _fh
+
+    _fig, _axes = plt.subplots(_NROWS, _NCOLS, figsize=(_fw, _fh),
+                               sharex=True, sharey=True,
+                               gridspec_kw={'hspace': 0, 'wspace': 0},
+                               squeeze=False)
+    for _i, _iphi in enumerate(_iphi_list):
+        _ax   = _axes[_i // _NCOLS][_i % _NCOLS]
+        _pd   = float(_phi_arr[_iphi])
+
+        try:
+            _vc = vessel.rzslice(_pd, units='m').nodes
+            _ax.fill(_vc[:, 0], _vc[:, 1], color='lightgrey', alpha=0.25)
+            _ax.plot(np.append(_vc[:, 0], _vc[0, 0]),
+                     np.append(_vc[:, 1], _vc[0, 1]), 'k-', lw=0.8)
+        except Exception:
+            pass
+
+        try:
+            _idx = int(np.argmin(np.abs(phis_deg - _pd)))
+            _g   = gamma[_idx]
+            _Rl  = np.sqrt(_g[:, 0]**2 + _g[:, 1]**2)
+            _Zl  = _g[:, 2]
+            _ax.fill(np.append(_Rl, _Rl[0]), np.append(_Zl, _Zl[0]),
+                     color='white', zorder=2)
+            _ax.plot(np.append(_Rl, _Rl[0]), np.append(_Zl, _Zl[0]),
+                     'r-', lw=0.9, zorder=3)
+        except Exception:
+            pass
+
+        try:
+            _rz    = _mmesh.rzmesh(_iphi, 0)
+            _x, _y = _rz.nodes[:, 0], _rz.nodes[:, 1]
+            _quads = np.asarray(_rz.quads, dtype=np.int32)
+            _i0, _i1 = _quads.ravel(), np.roll(_quads, -1, 1).ravel()
+            _eidx = np.unique(
+                np.column_stack([np.minimum(_i0, _i1), np.maximum(_i0, _i1)]), axis=0)
+            _lx = np.insert(_x[_eidx], 2, np.nan, axis=1)
+            _ly = np.insert(_y[_eidx], 2, np.nan, axis=1)
+            _ax.plot(_lx.ravel(), _ly.ravel(),
+                     color='cornflowerblue', lw=0.25, alpha=0.6, rasterized=True)
+        except Exception:
+            pass
+
+        _ax.text(0.03, 0.97, f'φ = {_pd:.1f}°',
+                 transform=_ax.transAxes, fontsize=7, va='top', ha='left',
+                 bbox=dict(facecolor='white', alpha=0.65, edgecolor='none', pad=2))
+        _ax.set_xlabel('R [m]', fontsize=7);  _ax.set_ylabel('Z [m]', fontsize=7)
+        _ax.tick_params(labelsize=6);  _ax.label_outer()
+
+    _axes[0, 0].set_xlim(_xlim);  _axes[0, 0].set_ylim(_ylim)
+    _fig.subplots_adjust(left=_l, right=_r, top=_t, bottom=_b, hspace=0, wspace=0)
+    _fig.legend(
+        handles=[Line2D([0], [0], color='k',            lw=0.8, label='Vessel'),
+                 Line2D([0], [0], color='r',            lw=0.8, label='LCFS'),
+                 Line2D([0], [0], color='cornflowerblue', lw=0.8, label='Flux tubes')],
+        fontsize=7, ncol=3,
+        bbox_to_anchor=((_l + _r) / 2, _b - 0.01), bbox_transform=_fig.transFigure,
+        loc='upper center', framealpha=0.8)
+    _fig.suptitle(f'Magnetic mesh — {os.path.basename(JSON_PATH)}',
+                  fontsize=10, x=(_l + _r) / 2, y=(_t + 1.0) / 2)
+    _mmesh_3x3_png = os.path.join(OUTPUT_DIR, f'mmesh_3x3_{file_tag}.png')
+    plt.savefig(_mmesh_3x3_png, dpi=150, bbox_inches='tight');  plt.close()
+    print(f'  Saved: {_mmesh_3x3_png}')
+except Exception as _e:
+    print(f'  WARNING: mmesh 3×3 plot failed: {_e}')
 
 # ── initialize firefly workspace ───────────────────────────────────────────────
 print(f'\nInitializing firefly workspace from mmesh.nc ...')
@@ -474,74 +618,154 @@ else:
 print(f'─────────────────────────────────────────────────────────────\n')
 
 # ── plot heat flux distribution ────────────────────────────────────────────────
-# Try to plot the heat flux on the vessel; fall back to a summary bar chart
-out_png = os.path.join(OUTPUT_DIR, f'heat_flux_{file_tag}.png')
+import matplotlib as mpl
 
+varnames = list(hload_data.keys())
+print(f'\nHeat load Dataset variables: {varnames}')
+
+q_var = next((v for v in varnames
+              if v.lower() in ('q', 'q_hload', 'q_heat', 'heat_flux', 'hload')),
+             varnames[0] if varnames else None)
+
+# --- summary bar chart (always produced) ----------------------------------------
+if summary is not None:
+    bar_png = os.path.join(OUTPUT_DIR, f'heat_flux_summary_{file_tag}.png')
+    fig_s, axs_s = plt.subplots(1, 2, figsize=(8, 4))
+    surfaces = [f'surface {i}' for i in range(len(summary))]
+    axs_s[0].bar(surfaces, [res.get('f_hload', 0) for res in summary], color='steelblue')
+    axs_s[0].set_ylabel('Heat load fraction [%]');  axs_s[0].set_title('f_hload')
+    axs_s[1].bar(surfaces, [res.get('q_peak', 0) for res in summary], color='tomato')
+    axs_s[1].set_ylabel('Peak heat load [m⁻²]');    axs_s[1].set_title('q_peak')
+    for _ax in axs_s:
+        _ax.set_xlabel('PFC surface')
+    fig_s.suptitle(f'Heat flux proxy  n0={args.n0:.1e} T0={args.T0:.0f} eV '
+                   f'chi={args.chi:.1f}  N={args.nparticles:,}\n'
+                   f'{os.path.basename(JSON_PATH)}', fontsize=9)
+    plt.tight_layout()
+    plt.savefig(bar_png, dpi=150, bbox_inches='tight');  plt.close()
+    print(f'Saved: {bar_png}')
+
+# --- 3×3 heat flux plot ---------------------------------------------------------
+# Shared figure geometry (mirrors connection_length_grid_plot.py proportions)
+_N_SHOW = 9;  _NCOLS = 3;  _NROWS = 3
 try:
-    # The heat_load_proxy output Dataset typically contains a heat flux variable
-    # on a 2D (poloidal arc, phi) grid for each PFC surface block.
-    varnames = list(hload_data.keys())
-    print(f'Heat load proxy output variables: {varnames}')
+    _vc0   = vessel.rzslice(0.0, units='m').nodes
+    _pad_r = 0.03 * (_vc0[:, 0].max() - _vc0[:, 0].min())
+    _pad_z = 0.03 * (_vc0[:, 1].max() - _vc0[:, 1].min())
+    _xlim  = (_vc0[:, 0].min() - _pad_r, _vc0[:, 0].max() + _pad_r)
+    _ylim  = (_vc0[:, 1].min() - _pad_z, _vc0[:, 1].max() + _pad_z)
+    _cell_w = 2.79
+    _cell_h = _cell_w * (_ylim[1] - _ylim[0]) / (_xlim[1] - _xlim[0]) * 0.80
+    _lm, _rm, _tm, _bm = 0.55, 1.65, 0.75, 0.38
+    _fw = _NCOLS * _cell_w + _lm + _rm
+    _fh = _NROWS * _cell_h + _tm + _bm
+    _l = _lm / _fw;  _r = 1.0 - _rm / _fw
+    _t = 1.0 - _tm / _fh;  _b = _bm / _fh
+    _has_geom = True
+except Exception:
+    _has_geom = False
 
-    # Attempt to find the primary heat flux variable (q or similar)
-    q_var = None
-    for vname in varnames:
-        if vname.lower() in ('q', 'q_hload', 'q_heat', 'heat_flux', 'hload'):
-            q_var = vname
-            break
-    if q_var is None and varnames:
-        q_var = varnames[0]   # fallback: first variable
+if q_var is not None and _has_geom:
+    try:
+        _vals = np.asarray(hload_data[q_var].values)
+        print(f'  Plotting "{q_var}"  shape={_vals.shape}')
 
-    if q_var is not None:
-        q = hload_data[q_var]
-        # Plot first block at all phi or first phi
-        vals   = q.values
-        grid   = q.grid
+        if _vals.ndim == 2:
+            # vals: (n_poloidal, n_toroidal) — 9 toroidal slices coloured on vessel
+            _n_tor     = _vals.shape[1]
+            _itor_list = [int(round(k)) for k in np.linspace(0, _n_tor - 1, _N_SHOW)]
+            _phi_step  = 360.0 / _n_tor
+            _half_p    = 180.0 / nfp
 
-        fig, ax = plt.subplots(figsize=(8, 4))
-        if hasattr(grid, 'domain') and hasattr(grid.domain, 'blocks') and grid.domain.blocks:
-            block  = grid.domain.blocks[0]
-            v_arr  = vals[0] if vals.ndim > 2 else vals
-            # integrate/average over phi to get poloidal profile
-            v_mean = v_arr.mean(axis=-1) if v_arr.ndim == 2 else v_arr
-            xcoord = block.vcc[:, 0] if hasattr(block, 'vcc') else np.arange(v_mean.size)
-            ax.plot(xcoord, v_mean)
-            ax.set_xlabel('Poloidal arc / vessel coordinate')
-            ax.set_ylabel(f'{q_var} (toroidal average)')
+            _q_min = float(np.nanmin(_vals[_vals > 0])) if (_vals > 0).any() else 0.0
+            _q_max = float(np.nanmax(_vals))
+            _norm  = mpl.colors.Normalize(vmin=_q_min, vmax=_q_max)
+            _cmap  = mpl.colormaps['inferno']
+
+            _fig3, _axes3 = plt.subplots(_NROWS, _NCOLS, figsize=(_fw, _fh),
+                                         sharex=True, sharey=True,
+                                         gridspec_kw={'hspace': 0, 'wspace': 0},
+                                         squeeze=False)
+            for _i, _itor in enumerate(_itor_list):
+                _ax3  = _axes3[_i // _NCOLS][_i % _NCOLS]
+                _pd   = _itor * _phi_step
+
+                try:
+                    _vc = vessel.rzslice(_pd, units='m').nodes
+                    _q_arc = _vals[:, _itor]
+                    _ds  = np.sqrt(np.diff(_vc[:, 0])**2 + np.diff(_vc[:, 1])**2)
+                    _s_v = np.concatenate([[0], np.cumsum(_ds)])
+                    _s_q = np.linspace(0, _s_v[-1], len(_q_arc))
+                    _q_i = np.interp(_s_v, _s_q, _q_arc)
+                    _pts = np.array([_vc[:, 0], _vc[:, 1]]).T.reshape(-1, 1, 2)
+                    _seg = np.concatenate([_pts[:-1], _pts[1:]], axis=1)
+                    _lcc = LineCollection(_seg, cmap=_cmap, norm=_norm, linewidth=2.5)
+                    _lcc.set_array(_q_i[:-1])
+                    _ax3.add_collection(_lcc)
+                    _ax3.plot(np.append(_vc[:, 0], _vc[0, 0]),
+                              np.append(_vc[:, 1], _vc[0, 1]), 'k-', lw=0.3, alpha=0.4)
+                except Exception:
+                    pass
+
+                try:
+                    _idx3 = int(np.argmin(np.abs(phis_deg - _pd)))
+                    _gl   = gamma[_idx3]
+                    _Rl   = np.sqrt(_gl[:, 0]**2 + _gl[:, 1]**2)
+                    _Zl   = _gl[:, 2]
+                    _ax3.fill(np.append(_Rl, _Rl[0]), np.append(_Zl, _Zl[0]),
+                              color='white', zorder=2)
+                    _ax3.plot(np.append(_Rl, _Rl[0]), np.append(_Zl, _Zl[0]),
+                              'w-', lw=0.8, zorder=3)
+                except Exception:
+                    pass
+
+                _ax3.text(0.03, 0.97, f'φ = {_pd:.1f}°',
+                          transform=_ax3.transAxes, fontsize=7, va='top', ha='left',
+                          bbox=dict(facecolor='white', alpha=0.65, edgecolor='none', pad=2))
+                _ax3.set_xlabel('R [m]', fontsize=7);  _ax3.set_ylabel('Z [m]', fontsize=7)
+                _ax3.tick_params(labelsize=6);  _ax3.label_outer()
+                _ax3.set_aspect('equal', adjustable='box')
+
+            _axes3[0, 0].set_xlim(_xlim);  _axes3[0, 0].set_ylim(_ylim)
+            _fig3.subplots_adjust(left=_l, right=_r, top=_t, bottom=_b, hspace=0, wspace=0)
+
+            _sm = mpl.cm.ScalarMappable(norm=_norm, cmap=_cmap)
+            _sm.set_array([])
+            _cax = _fig3.add_axes([_r + 0.18 / _fw, _b + 0.04 * (_t - _b),
+                                   0.22 / _fw,        0.92 * (_t - _b)])
+            _cb  = _fig3.colorbar(_sm, cax=_cax)
+            _cb.set_label(f'{q_var} [m⁻²]', fontsize=9);  _cb.ax.tick_params(labelsize=7)
+            _fig3.legend(
+                handles=[Line2D([0], [0], color='w', lw=0.8, label='LCFS')],
+                fontsize=7, loc='upper right',
+                bbox_to_anchor=(_r + 0.04, _t + 0.02), bbox_transform=_fig3.transFigure,
+                framealpha=0.8)
+            _fig3.suptitle(
+                f'Heat flux on vessel — {os.path.basename(JSON_PATH)}\n'
+                f'n0={args.n0:.1e}  T0={args.T0:.0f} eV  chi={args.chi:.1f}  '
+                f'N={args.nparticles:,}',
+                fontsize=10, x=(_l + _r) / 2, y=(_t + 1.0) / 2)
+
+            _hf3x3_png = os.path.join(OUTPUT_DIR, f'heat_flux_3x3_{file_tag}.png')
+            plt.savefig(_hf3x3_png, dpi=150, bbox_inches='tight');  plt.close()
+            print(f'Saved: {_hf3x3_png}')
+
         else:
-            ax.set_title('Heat flux data loaded (custom plotting needed)')
-        ax.set_title(
-            f'Heat flux proxy  n0={args.n0:.1e} T0={args.T0:.0f} eV '
-            f'chi={args.chi:.1f}  N={args.nparticles:,}',
-            fontsize=9)
-        json_info = os.path.basename(JSON_PATH)
-        plt.text(0.01, 0.01, json_info, transform=ax.transAxes,
-                 fontsize=6, va='bottom', ha='left',
-                 bbox=dict(facecolor='white', alpha=0.5, edgecolor='none', pad=1))
-        plt.tight_layout()
-        plt.savefig(out_png, dpi=150, bbox_inches='tight')
-        print(f'Saved: {out_png}')
+            # 1-D or >2-D: toroidal average profile
+            _fig3, _ax3 = plt.subplots(figsize=(9, 4))
+            _v1d = _vals.reshape(_vals.shape[0], -1).mean(axis=1) if _vals.ndim > 1 else _vals
+            _ax3.plot(_v1d)
+            _ax3.set_xlabel('Poloidal index');  _ax3.set_ylabel(f'{q_var}')
+            _ax3.set_title(f'Heat flux (toroidal avg)  shape={_vals.shape}')
+            _fig3.suptitle(f'n0={args.n0:.1e}  T0={args.T0:.0f} eV  '
+                           f'N={args.nparticles:,}  {os.path.basename(JSON_PATH)}',
+                           fontsize=9)
+            _hf3x3_png = os.path.join(OUTPUT_DIR, f'heat_flux_profile_{file_tag}.png')
+            plt.savefig(_hf3x3_png, dpi=150, bbox_inches='tight');  plt.close()
+            print(f'Saved: {_hf3x3_png}')
 
-except Exception as e:
-    print(f'Warning: could not generate plot ({e})')
-    # Fallback: summary bar chart
-    if summary is not None:
-        fig, axes = plt.subplots(1, 2, figsize=(8, 4))
-        surfaces = ['wall']
-        f_vals   = [res.get('f_hload', 0) for res in summary]
-        q_vals   = [res.get('q_peak',  0) for res in summary]
-        axes[0].bar(surfaces, f_vals, color='steelblue')
-        axes[0].set_ylabel('Heat load fraction [%]')
-        axes[0].set_title('Heat load fraction')
-        axes[1].bar(surfaces, q_vals, color='tomato')
-        axes[1].set_ylabel('Peak heat load [m⁻²]')
-        axes[1].set_title('Peak heat load')
-        for ax in axes:
-            ax.set_xlabel('PFC surface')
-        fig.suptitle(
-            f'Heat flux proxy  n0={args.n0:.1e} T0={args.T0:.0f} eV '
-            f'chi={args.chi:.1f}  N={args.nparticles:,}',
-            fontsize=9)
-        plt.tight_layout()
-        plt.savefig(out_png, dpi=150, bbox_inches='tight')
-        print(f'Saved: {out_png}')
+    except Exception as _e:
+        print(f'Warning: heat flux 3×3 plot failed: {_e}')
+else:
+    if q_var is None:
+        print('Warning: no heat flux variable found in Dataset — skipping plot.')

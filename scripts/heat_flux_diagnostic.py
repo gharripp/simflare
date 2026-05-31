@@ -87,7 +87,7 @@ VESSEL_FILE = (None if args.vessel == 'json' else
 config_tag = os.path.basename(os.path.dirname(JSON_PATH))
 file_tag   = (f'n0={args.n0:.0e}_T0={args.T0:.0f}eV_chi={args.chi:.1f}'
               f'_N{args.nparticles}_vessel-{args.vessel}')
-OUTPUT_DIR = os.path.join(REPO_ROOT, 'output', 'heat_flux', config_tag)
+OUTPUT_DIR = os.path.join(REPO_ROOT, 'runs', 'heat_flux', config_tag)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 print(f'Output directory: {OUTPUT_DIR}')
 

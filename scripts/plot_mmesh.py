@@ -53,7 +53,8 @@ VESSEL_UNITS = 'cm'
 if args.vessel:
     from moose.geometry.surfaces.torosurf import Torosurf
     SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-    DATA_DIR   = os.path.join(os.path.dirname(SCRIPT_DIR), 'data')
+    REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
+    DATA_DIR   = os.path.join(os.path.dirname(REPO_ROOT), 'data')
     vpath = args.vessel
     if not os.path.exists(vpath):
         vpath = os.path.join(DATA_DIR, 'boundries', f'{args.vessel}_vessel.kisslinger')

@@ -42,8 +42,8 @@ python scripts/heat_flux_diagnostic.py \
     --nz 128 \
     --nphi 64 \
     --nt 36 \
-    --np-mesh 180 \
-    --delta-r 0.001 \
+    --np-mesh 60 \
+    --delta-r 0.005 \
     --sol-inner 0.001 \
     --sol-outer 0.003 \
     --phi-ref 0.0 \
