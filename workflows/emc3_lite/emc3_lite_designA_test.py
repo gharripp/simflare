@@ -301,24 +301,52 @@ R_lcfs_min  = float(R_lcfs_phi0.min())
 #   which uses the LAST TWO surfaces).  With more surfaces those two are closer
 #   together, so the ×1000 extrapolation lands more smoothly on the wall and the
 #   convexity check at line 201 passes.
-NR_RF        = args.n_flux_surfaces
-plasma_r     = R_lcfs_max - R_axis_cm
-INNER_FRAC   = 0.10                          # lowest scan starts at 10% past axis
-OUTER_HI_FRACS = [0.85, 0.75, 0.65, 0.55]   # retry sequence for outermost surface
+NR_RF      = args.n_flux_surfaces
+plasma_r   = R_lcfs_max - R_axis_cm
+INNER_FRAC = 0.10                # lowest scan starts at 10% past axis
+
+# Retry matrix.  Each row is one attempt: (np_rf, hi_frac, nr_rf_bump)
+#   np_rf       — poloidal-mesh resolution.  Lower = larger angular gap
+#                 between adjacent J values → wall-extrapolation flips
+#                 less likely at the outboard top.
+#   hi_frac     — % of plasma_r past axis where the outermost scan ends.
+#   nr_rf_bump  — added to base NR_RF for this attempt.  More flux surfaces
+#                 mean a shorter wall-extrapolation vector in
+#                 base_mesh.f line 189 (`(RF(NR_RF-1)-RF(NR_RF-2))*1000`),
+#                 which is the most reliable fix for the "X-like" failures
+#                 at the wall slab I=NR_RF-1.
+#
+# IST is fixed at 1 throughout: empirically IST=2 fails for jellyfish-class
+# configs because the R-scan ranges are computed from the phi=0° LCFS but
+# SATISFIED then seeds at phi=90° where flux surfaces sit at different R.
+RETRY_MATRIX = [
+    # standard attempts at user's NR_RF
+    (201, 0.85, 0),
+    (201, 0.65, 0),
+    (101, 0.75, 0),
+    (151, 0.55, 0),
+    # escalate to NR_RF+1
+    (201, 0.85, 1),
+    (201, 0.65, 1),
+    # escalate to NR_RF+2
+    (201, 0.85, 2),
+    (201, 0.65, 2),
+]
 
 print(f'\nLCFS (simsopt target) at phi=0: R=[{R_lcfs_min:.2f}, {R_lcfs_max:.2f}] cm  '
       f'axis ≈ {R_axis_cm:.2f} cm  plasma_r = {plasma_r:.2f} cm')
 print(f'Basemesh:  NR_RF = {NR_RF} flux surface(s) + wall extrapolation')
 
-def _write_basemesh(outer_hi_frac):
-    """Write basemesh_input.ctr with NR_RF flux surfaces evenly distributed
-    between INNER_FRAC and outer_hi_frac of plasma_r past the axis proxy."""
-    # Tile [INNER_FRAC, outer_hi_frac] into NR_RF equal sub-ranges
-    edges = np.linspace(INNER_FRAC, outer_hi_frac, NR_RF + 1)
+def _write_basemesh(np_rf, outer_hi_frac, nr_rf_bump=0):
+    """Write basemesh_input.ctr with (NR_RF + nr_rf_bump) flux surfaces evenly
+    distributed between INNER_FRAC and outer_hi_frac of plasma_r past axis."""
+    nr_rf = NR_RF + nr_rf_bump
+    edges = np.linspace(INNER_FRAC, outer_hi_frac, nr_rf + 1)
     R_edges = R_axis_cm + edges * plasma_r
-    ranges = [(R_edges[i], R_edges[i+1], 50) for i in range(NR_RF)]
+    ranges = [(R_edges[i], R_edges[i+1], 50) for i in range(nr_rf)]
 
-    print(f'  Basemesh ranges  (outer at {100*outer_hi_frac:.0f}% of plasma_r):')
+    print(f'  Basemesh  NR_RF={nr_rf}  NP_RF={np_rf}  '
+          f'outer={100*outer_hi_frac:.0f}% of plasma_r:')
     for i, (lo, hi, nsp) in enumerate(ranges):
         print(f'    sf #{i+1}: R=[{lo:.2f}, {hi:.2f}] cm  NSP={nsp}')
 
@@ -328,18 +356,18 @@ def _write_basemesh(outer_hi_frac):
 * NT_RF phi planes and their angles [deg]
 2   0.  90.
 * NR_RF (flux surfaces)   NP_RF (poloidal points per surface)
-{NR_RF}   201
-* IST: seed phi plane index (1 = phi=0 deg)
+{nr_rf}   {np_rf}
+* IST: seed phi plane index
 1
-* R_A  R_B  NSP  (NR_RF ranges, evenly distributed across plasma_r)
+* R_A  R_B  NSP  ({nr_rf} ranges, evenly distributed across plasma_r)
 {range_lines}
 * output file
 'IN_FILES/Reference_Mesh'
 END BASE MESH
 """)
 
-# Initial attempt — widest outer range
-_write_basemesh(OUTER_HI_FRACS[0])
+# Initial attempt — first row of the matrix
+_write_basemesh(*RETRY_MATRIX[0])
 
 # start_input.ctr (3D mesh)
 # nfp=2 → field period 0°–180°; K_REF=1 selects the phi=0° seed plane.
@@ -467,14 +495,16 @@ else:
             os.remove(lpath)
         os.symlink(target, lpath)
 
-    # ── Step 1: basemesh with retry on outer-range upper bound ────────────────
+    # ── Step 1: basemesh with multi-dimension retry (NP_RF × hi_frac × NR_RF) ─
     REF_MESH = os.path.join(RUN_DIR, 'IN_FILES', 'Reference_Mesh')
     success = False
-    for attempt, hi_frac in enumerate(OUTER_HI_FRACS, start=1):
+    for attempt, params in enumerate(RETRY_MATRIX, start=1):
         if attempt > 1:
-            print(f'\n[Retry {attempt-1}/{len(OUTER_HI_FRACS)-1}] basemesh '
-                  f'with narrower outer range ...')
-            _write_basemesh(hi_frac)
+            np_rf, hi_frac, bump = params
+            print(f'\n[Retry {attempt-1}/{len(RETRY_MATRIX)-1}] basemesh '
+                  f'with NR_RF={NR_RF+bump}, NP_RF={np_rf}, '
+                  f'outer_hi={hi_frac} ...')
+            _write_basemesh(*params)
             # Remove the stale (incomplete) Reference_Mesh from the previous attempt
             if os.path.exists(REF_MESH):
                 os.remove(REF_MESH)
@@ -484,11 +514,13 @@ else:
             break
 
     if not success:
-        print('\nERROR: basemesh failed for all attempted outer ranges.\n'
-              f'Tried hi_frac = {OUTER_HI_FRACS}\n'
-              f'Inspect {os.path.join(RUN_DIR, "OUTPUT", "basemesh.log")} '
-              f'— the SATISFIED check could not find a second flux surface.\n'
-              f'Try manually tuning OUTER_LO_FRAC / OUTER_HI_FRACS in this script.')
+        print('\nERROR: basemesh failed for every attempted parameter combination.\n'
+              f'Tried (NP_RF, hi_frac, NR_RF_bump) = {RETRY_MATRIX}\n'
+              f'Inspect {os.path.join(RUN_DIR, "OUTPUT", "basemesh.log")}.\n'
+              f'Suggested next steps:\n'
+              f'  * raise --n-flux-surfaces beyond the current {NR_RF + max(p[2] for p in RETRY_MATRIX)}\n'
+              f'  * patch ext/emc3_lite/Source/base_mesh.f to soften the convexity\n'
+              f'    check at I=NR_RF-1 (wall slab) — see docs/emc3_lite_patches.md')
         sys.exit(2)
 
     # ── Step 2: 3D mesh + targets ─────────────────────────────────────────────

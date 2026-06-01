@@ -32,7 +32,8 @@
 # ══════════════════════════════════════════════════════════════════════════════
 # USER CONFIGURATION
 # ══════════════════════════════════════════════════════════════════════════════
-EMC3_JSON="/data/common/raffael.wendlinger/data/jellyfish/singular.json"
+EMC3_JSON="/data/common/raffael.wendlinger/data/star_flake/star_flake.json"
+#EMC3_JSON="/data/common/raffael.wendlinger/data/jellyfish/singular.json"
 #EMC3_JSON="/data/common/raffael.wendlinger/data/orginal_designs/designA_after_scaled.json"
 
 EMC3_VESSEL="/data/common/raffael.wendlinger/data/boundries/extended_vessel.kisslinger"

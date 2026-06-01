@@ -1,0 +1,114 @@
+#!/bin/bash
+# ══════════════════════════════════════════════════════════════════════════════
+# flare_analysis.sh — submit the full FLARE analysis bundle for one design.
+#
+# Pipeline (all into ONE timestamped run dir):
+#   0. fa_setup        generate the shared mgrid (+ vessel file) once
+#   1. fa_poincare     3×3 Poincaré sections          (depends on setup)
+#   2. fa_trace        3D field-line traces           (depends on setup)
+#   3. fa_diffusion    field-line diffusion curves     (depends on setup)
+#   4. fa_strike       strike points + density (2D/3D) (depends on setup)
+#   5. connection_length 3×3 Lc grid  (reuses workflows/connection_length, independent)
+#
+# Usage (from repo root) — FA_JSON is REQUIRED, no default:
+#   FA_JSON=/data/common/raffael.wendlinger/data/star_flake/star_flake.json \
+#       bash workflows/flare_analysis/sbatch/flare_analysis.sh
+#
+# Common overrides:
+#   FA_VESSEL=json           # extract vessel from the design SDF (else: extended)
+#   FA_NR=256 FA_NZ=256      # mgrid resolution
+#   FA_STEPS="poincare strike"   # run only a subset (default: all five)
+# ══════════════════════════════════════════════════════════════════════════════
+
+set -euo pipefail
+cd /data/common/raffael.wendlinger/simflare
+
+if [[ -z "${FA_JSON:-}" ]]; then
+    echo "ERROR: FA_JSON must be set (path to the design JSON)." >&2
+    echo "  e.g. FA_JSON=/data/.../star_flake/star_flake.json bash $0" >&2
+    exit 1
+fi
+if [[ ! -f "${FA_JSON}" ]]; then
+    echo "ERROR: FA_JSON not found: ${FA_JSON}" >&2
+    exit 1
+fi
+
+export FA_VESSEL="${FA_VESSEL:-extended}"
+export FA_NR="${FA_NR:-128}"
+export FA_NZ="${FA_NZ:-128}"
+export FA_NPHI="${FA_NPHI:-64}"
+FA_STEPS="${FA_STEPS:-poincare trace diffusion strike lc}"
+
+CONFIG_TAG=$(basename "$(dirname "${FA_JSON}")")
+RUNS_BASE="/data/common/raffael.wendlinger/simflare/runs/flare_analysis"
+RUN_DIR="${RUNS_BASE}/${CONFIG_TAG}"          # named after the design's folder
+LOG_DIR="${RUN_DIR}/logs"                     # all SLURM logs land here
+export FA_OUTDIR="${RUN_DIR}"
+export FA_MGRID_DIR="${RUN_DIR}/mgrid"
+mkdir -p "${RUN_DIR}" "${FA_MGRID_DIR}" "${LOG_DIR}"
+
+# keep a copy of the design JSON at the run-folder root (provenance)
+cp -f "${FA_JSON}" "${RUN_DIR}/$(basename "${FA_JSON}")"
+
+SB="workflows/flare_analysis/sbatch"
+
+echo "=== Submitting flare_analysis bundle ==="
+echo "  JSON:    ${FA_JSON}"
+echo "  Config:  ${CONFIG_TAG}"
+echo "  Vessel:  ${FA_VESSEL}"
+echo "  mgrid:   ${FA_NR}x${FA_NZ}x${FA_NPHI}"
+echo "  Steps:   ${FA_STEPS}"
+echo "  Run dir: ${RUN_DIR}"
+echo ""
+
+# ── 0. setup (mgrid) ─────────────────────────────────────────────────────────
+SETUP_JOB=$(sbatch --parsable \
+    --output="${LOG_DIR}/slurm_setup_%j.out" \
+    --error="${LOG_DIR}/slurm_setup_%j.err" \
+    "${SB}/fa_setup.sbatch")
+echo "  [0] setup        job ${SETUP_JOB}"
+
+# ── 1-4. analysis jobs (depend on setup) ─────────────────────────────────────
+submit_dep() {   # $1 = step tag, $2 = sbatch file
+    local tag="$1" file="$2"
+    local jid
+    jid=$(sbatch --parsable --dependency=afterok:${SETUP_JOB} \
+        --output="${LOG_DIR}/slurm_${tag}_%j.out" \
+        --error="${LOG_DIR}/slurm_${tag}_%j.err" \
+        "${file}")
+    echo "  [+] ${tag}    job ${jid}  (after ${SETUP_JOB})"
+}
+
+[[ " ${FA_STEPS} " == *" poincare "*  ]] && submit_dep poincare  "${SB}/fa_poincare.sbatch"
+[[ " ${FA_STEPS} " == *" trace "*     ]] && submit_dep trace     "${SB}/fa_trace.sbatch"
+[[ " ${FA_STEPS} " == *" diffusion "* ]] && submit_dep diffusion "${SB}/fa_diffusion.sbatch"
+[[ " ${FA_STEPS} " == *" strike "*    ]] && submit_dep strike    "${SB}/fa_strike.sbatch"
+
+# ── 5. connection-length 3×3 (reuse existing pipeline; independent of setup) ──
+if [[ " ${FA_STEPS} " == *" lc "* ]]; then
+    export LC_JSON="${FA_JSON}"
+    export LC_VESSEL="${FA_VESSEL}"
+    export LC_NR="${FA_NR}" LC_NZ="${FA_NZ}" LC_NPHI="${FA_NPHI}"
+    export LC_OUTDIR="${RUN_DIR}/connection_length"
+    mkdir -p "${LC_OUTDIR}/phi_data" "${LC_OUTDIR}/logs"
+    LC_COMPUTE=$(sbatch --parsable \
+        --output="${LC_OUTDIR}/logs/slurm_%A_%a.out" \
+        --error="${LC_OUTDIR}/logs/slurm_%A_%a.err" \
+        workflows/connection_length/sbatch/lc_3x3_compute.sbatch)
+    export LC_COMPUTE_JOB_ID="${LC_COMPUTE}"
+    LC_PLOT=$(sbatch --parsable --dependency=afterok:${LC_COMPUTE} \
+        --output="${LC_OUTDIR}/logs/slurm_plot_%j.out" \
+        --error="${LC_OUTDIR}/logs/slurm_plot_%j.err" \
+        workflows/connection_length/sbatch/lc_3x3_plot.sbatch)
+    echo "  [5] lc compute   job ${LC_COMPUTE} (array)"
+    echo "      lc plot      job ${LC_PLOT}     (after ${LC_COMPUTE})"
+fi
+
+echo ""
+echo "Outputs will land in: ${RUN_DIR}/"
+echo "  poincare/poincare_3x3.png"
+echo "  fieldline_trace/fieldline_trace_3d.png , fieldline_trace_rz.png"
+echo "  diffusion/fieldline_diffusion.png"
+echo "  strike_points/strike_points_2d.png , strike_point_density_3d.png"
+echo "  connection_length/Lc_*.png"
+echo "Monitor: squeue -u \$USER"
