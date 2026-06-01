@@ -58,7 +58,7 @@ echo "outdir:  ${OUTDIR}"
 echo ""
 
 # ── compute ───────────────────────────────────────────────────────────────────
-python scripts/connection_length_grid_compute.py \
+python workflows/connection_length/connection_length_grid_compute.py \
     --json    "${JSON_PATH}"            \
     --phi_idx "${SLURM_ARRAY_TASK_ID}" \
     --n_phi   "${N_PHI}"               \

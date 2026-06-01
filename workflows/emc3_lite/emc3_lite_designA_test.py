@@ -15,8 +15,8 @@ Pipeline:
   4. Write all EMC3-Lite config files and run basemesh → connection length.
 
 Usage:
-    python scripts/emc3_lite_designA_test.py
-    python scripts/emc3_lite_designA_test.py --no-run   # prepare only
+    python workflows/emc3_lite/emc3_lite_designA_test.py
+    python workflows/emc3_lite/emc3_lite_designA_test.py --no-run   # prepare only
 
 Run directory: runs/emc3_lite_designA/
 """
@@ -35,7 +35,7 @@ from scipy.ndimage import gaussian_filter, distance_transform_edt
 
 # ── paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT   = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT   = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 DATA_DIR    = '/data/common/raffael.wendlinger/data'
 EMC3_BIN    = os.path.join(REPO_ROOT, 'ext', 'emc3_lite', 'JOB', 'emc3_lite')
 
@@ -57,6 +57,13 @@ parser.add_argument('--nr',  type=int, default=64, help='Radial grid points (def
 parser.add_argument('--nz',  type=int, default=64, help='Vertical grid points (default 64)')
 parser.add_argument('--nf',  type=int, default=32,
                     help='Toroidal planes per field period (default 32)')
+parser.add_argument('--n-flux-surfaces', type=int, default=3, metavar='N',
+                    dest='n_flux_surfaces',
+                    help='Number of flux surfaces in the EMC3-Lite basemesh '
+                         '(NR_RF). Higher values give shorter wall-extrapolation '
+                         'vectors → fewer "X-like cross-section" failures, at the '
+                         'cost of more compute. Default 3; designA also works '
+                         'with 2; larger configs may need 4–5.')
 args = parser.parse_args()
 
 _default_json    = os.path.join(DATA_DIR, 'orginal_designs', 'designA_after_scaled.json')
@@ -280,43 +287,59 @@ R_lcfs_min  = float(R_lcfs_phi0.min())
 
 # Strategy:
 #   The simsopt LCFS in the JSON is the *target* boundary used during coil
-#   optimisation — it is NOT guaranteed to be the actual vacuum magnetic LCFS.
+#   optimisation — it is NOT necessarily the actual vacuum magnetic LCFS.
 #   For stellarators with imperfect QS the closed-flux-surface region can be
 #   substantially smaller than the simsopt target surface.
 #
-#   We therefore scan TWO wide overlapping ranges starting just outside the
-#   axis and extending nearly to the LCFS outboard edge.  EMC3-Lite picks the
-#   first valid flux surface in each range, so this is robust to the actual
-#   LCFS being anywhere in the outer half.  NSP=50 in each range gives a
-#   bisection resolution of ~0.1 cm.
-plasma_r = R_lcfs_max - R_axis_cm
-R_inner_lo  = R_axis_cm + 0.10 * plasma_r       # well inside the plasma
-R_inner_hi  = R_axis_cm + 0.40 * plasma_r       # 40% of minor radius
-R_outer_lo  = R_axis_cm + 0.45 * plasma_r       # overlap inner range slightly
-R_outer_hi  = R_lcfs_max - 0.10                 # 1 mm short of the target LCFS
+#   We distribute NR_RF flux surfaces evenly across the outboard plasma extent
+#   (10% to OUTER_HI_FRAC of plasma_r past the magnetic-axis proxy), with each
+#   surface getting a dense R scan range.  The basemesh execution will retry
+#   with progressively smaller OUTER_HI_FRAC if the first attempt fails.
+#
+#   NR_RF=3 (default) gives 3 flux surfaces.  This shortens the wall-extrapolation
+#   vector in base_mesh.f line 189 (`RT(2) = RT(1) + (RF(NR_RF-1)-RT(1))*1000`,
+#   which uses the LAST TWO surfaces).  With more surfaces those two are closer
+#   together, so the ×1000 extrapolation lands more smoothly on the wall and the
+#   convexity check at line 201 passes.
+NR_RF        = args.n_flux_surfaces
+plasma_r     = R_lcfs_max - R_axis_cm
+INNER_FRAC   = 0.10                          # lowest scan starts at 10% past axis
+OUTER_HI_FRACS = [0.85, 0.75, 0.65, 0.55]   # retry sequence for outermost surface
 
 print(f'\nLCFS (simsopt target) at phi=0: R=[{R_lcfs_min:.2f}, {R_lcfs_max:.2f}] cm  '
-      f'centroid (axis proxy) = {R_axis_cm:.2f} cm  '
-      f'plasma extent (outboard) = {plasma_r:.2f} cm')
-print(f'Basemesh scan ranges: '
-      f'[{R_inner_lo:.2f}, {R_inner_hi:.2f}]  '
-      f'[{R_outer_lo:.2f}, {R_outer_hi:.2f}] cm')
+      f'axis ≈ {R_axis_cm:.2f} cm  plasma_r = {plasma_r:.2f} cm')
+print(f'Basemesh:  NR_RF = {NR_RF} flux surface(s) + wall extrapolation')
 
-with open(os.path.join(RUN_DIR, 'basemesh_input.ctr'), 'w') as f:
-    f.write(f"""BASE MESH
+def _write_basemesh(outer_hi_frac):
+    """Write basemesh_input.ctr with NR_RF flux surfaces evenly distributed
+    between INNER_FRAC and outer_hi_frac of plasma_r past the axis proxy."""
+    # Tile [INNER_FRAC, outer_hi_frac] into NR_RF equal sub-ranges
+    edges = np.linspace(INNER_FRAC, outer_hi_frac, NR_RF + 1)
+    R_edges = R_axis_cm + edges * plasma_r
+    ranges = [(R_edges[i], R_edges[i+1], 50) for i in range(NR_RF)]
+
+    print(f'  Basemesh ranges  (outer at {100*outer_hi_frac:.0f}% of plasma_r):')
+    for i, (lo, hi, nsp) in enumerate(ranges):
+        print(f'    sf #{i+1}: R=[{lo:.2f}, {hi:.2f}] cm  NSP={nsp}')
+
+    range_lines = '\n'.join(f'{lo:.2f}  {hi:.2f}  {nsp}' for lo, hi, nsp in ranges)
+    with open(os.path.join(RUN_DIR, 'basemesh_input.ctr'), 'w') as f:
+        f.write(f"""BASE MESH
 * NT_RF phi planes and their angles [deg]
 2   0.  90.
 * NR_RF (flux surfaces)   NP_RF (poloidal points per surface)
-2   401
+{NR_RF}   201
 * IST: seed phi plane index (1 = phi=0 deg)
 1
-* R_A  R_B  NSP  (wide outer range — actual LCFS may be inside simsopt target)
-{R_inner_lo:.2f}  {R_inner_hi:.2f}  50
-{R_outer_lo:.2f}  {R_outer_hi:.2f}  80
+* R_A  R_B  NSP  (NR_RF ranges, evenly distributed across plasma_r)
+{range_lines}
 * output file
 'IN_FILES/Reference_Mesh'
 END BASE MESH
 """)
+
+# Initial attempt — widest outer range
+_write_basemesh(OUTER_HI_FRACS[0])
 
 # start_input.ctr (3D mesh)
 # nfp=2 → field period 0°–180°; K_REF=1 selects the phi=0° seed plane.
@@ -411,11 +434,78 @@ if args.no_run:
     print(f'  cd {RUN_DIR} && bash RUN')
 else:
     print(f'\nRunning EMC3-Lite ...')
-    result = subprocess.run(['bash', 'RUN'], cwd=RUN_DIR)
-    if result.returncode != 0:
-        print(f'\nEMC3-Lite exited with code {result.returncode}')
-        sys.exit(result.returncode)
-    print('\nDone.')
-    lc_file = os.path.join(RUN_DIR, 'OUTPUT', 'LC.txt')
-    if os.path.exists(lc_file):
-        print(f'Connection-length output: {lc_file}')
+
+    def _run_step(label, ctr_file, log_file):
+        """Run a single EMC3-Lite step (basemesh/start/lc) via subprocess.
+
+        EMC3-Lite always returns 0 (Fortran STOP), so success must be detected
+        by checking the expected output files after the call.
+        """
+        print(f'\n=== {label} ===')
+        with open(os.path.join(RUN_DIR, log_file), 'w') as logfh, \
+             open(os.path.join(RUN_DIR, ctr_file)) as stdin:
+            res = subprocess.run([EMC3_BIN], stdin=stdin,
+                                 stdout=logfh, stderr=subprocess.STDOUT,
+                                 cwd=RUN_DIR)
+        with open(os.path.join(RUN_DIR, log_file)) as logfh:
+            print(logfh.read()[-1500:])
+        return res.returncode
+
+    # Symlinks expected by EMC3-Lite (it reads/writes from cwd)
+    for lnk, target in [
+        ('Existing_Field_lines.txt', 'IN_FILES/Existing_Field_lines.txt'),
+        ('Existing_Flux_tubes.txt',  'IN_FILES/Existing_Flux_tubes.txt'),
+        ('GRID_3D.txt',              'IN_FILES/GRID_3D.txt'),
+        ('PLATES_MAG',               'IN_FILES/PLATES_MAG'),
+        ('LIM_CELLS',                'IN_FILES/LIM_CELLS'),
+        ('LC.txt',                   'OUTPUT/LC.txt'),
+        ('TARGET_PROFILES',          'OUTPUT/TARGET_PROFILES'),
+        ('out',                      'OUTPUT/out'),
+    ]:
+        lpath = os.path.join(RUN_DIR, lnk)
+        if os.path.islink(lpath) or os.path.exists(lpath):
+            os.remove(lpath)
+        os.symlink(target, lpath)
+
+    # ── Step 1: basemesh with retry on outer-range upper bound ────────────────
+    REF_MESH = os.path.join(RUN_DIR, 'IN_FILES', 'Reference_Mesh')
+    success = False
+    for attempt, hi_frac in enumerate(OUTER_HI_FRACS, start=1):
+        if attempt > 1:
+            print(f'\n[Retry {attempt-1}/{len(OUTER_HI_FRACS)-1}] basemesh '
+                  f'with narrower outer range ...')
+            _write_basemesh(hi_frac)
+            # Remove the stale (incomplete) Reference_Mesh from the previous attempt
+            if os.path.exists(REF_MESH):
+                os.remove(REF_MESH)
+        _run_step('Step 1: Base mesh', 'basemesh_input.ctr', 'OUTPUT/basemesh.log')
+        if os.path.exists(REF_MESH) and os.path.getsize(REF_MESH) > 0:
+            success = True
+            break
+
+    if not success:
+        print('\nERROR: basemesh failed for all attempted outer ranges.\n'
+              f'Tried hi_frac = {OUTER_HI_FRACS}\n'
+              f'Inspect {os.path.join(RUN_DIR, "OUTPUT", "basemesh.log")} '
+              f'— the SATISFIED check could not find a second flux surface.\n'
+              f'Try manually tuning OUTER_LO_FRAC / OUTER_HI_FRACS in this script.')
+        sys.exit(2)
+
+    # ── Step 2: 3D mesh + targets ─────────────────────────────────────────────
+    _run_step('Step 2: 3D mesh + target', 'start_input.ctr', 'OUTPUT/start.log')
+    GRID_3D = os.path.join(RUN_DIR, 'IN_FILES', 'GRID_3D.txt')
+    if not (os.path.exists(GRID_3D) and os.path.getsize(GRID_3D) > 0):
+        print(f'\nERROR: 3D mesh step did not produce GRID_3D.txt.\n'
+              f'Inspect {os.path.join(RUN_DIR, "OUTPUT", "start.log")}')
+        sys.exit(2)
+
+    # ── Step 3: connection length ─────────────────────────────────────────────
+    _run_step('Step 3: Connection length', 'lc_input.ctr', 'OUTPUT/lc.log')
+    LC_TXT = os.path.join(RUN_DIR, 'OUTPUT', 'LC.txt')
+    if not (os.path.exists(LC_TXT) and os.path.getsize(LC_TXT) > 0):
+        print(f'\nERROR: connection-length step did not produce LC.txt.\n'
+              f'Inspect {os.path.join(RUN_DIR, "OUTPUT", "lc.log")}')
+        sys.exit(2)
+
+    print('\n=== Pipeline finished successfully ===')
+    print(f'Connection-length output: {LC_TXT}')

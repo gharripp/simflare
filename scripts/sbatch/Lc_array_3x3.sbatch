@@ -18,8 +18,10 @@
 
 # ── SLURM directives — adjust --array before submitting ───────────────────────
 #SBATCH --job-name=3x3_Lc_compute
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/logs/%A/3x3_Lc_compute_%A_%a.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/logs/%A/3x3_Lc_compute_%A_%a.err
+# NOTE: --output/--error are overridden by Lc_3x3.sbatch so logs land in the per-run
+# dir. This static path is the fallback used only on direct submit.
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/connection_length_grid/lc_3x3_%A/slurm_%A_%a.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/connection_length_grid/lc_3x3_%A/slurm_%A_%a.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --nodes=1
@@ -61,7 +63,7 @@ if [ "${MODE}" = "single" ]; then
     PHI_IDX=${SLURM_ARRAY_TASK_ID}
     echo "phi_idx=${PHI_IDX}  (of ${N_PHI})"
 
-    python scripts/connection_length_grid_compute.py \
+    python workflows/connection_length/connection_length_grid_compute.py \
         --json       "${JSON_PATH}"  \
         --phi_idx    "${PHI_IDX}"    \
         --n_phi      "${N_PHI}"      \
@@ -78,7 +80,7 @@ elif [ "${MODE}" = "dataset" ]; then
     PHI_IDX=$((SLURM_ARRAY_TASK_ID % N_PHI))
     echo "config_idx=${CONFIG_IDX}  phi_idx=${PHI_IDX}  (of ${N_PHI})"
 
-    python scripts/connection_length_grid_compute.py \
+    python workflows/connection_length/connection_length_grid_compute.py \
         --dataset    "${DATASET_DIR}" \
         --config_idx "${CONFIG_IDX}"  \
         --phi_idx    "${PHI_IDX}"     \

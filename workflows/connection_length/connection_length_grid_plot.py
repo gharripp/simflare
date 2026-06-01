@@ -15,17 +15,17 @@ Output:
 
 Run examples:
     # single config
-    python scripts/connection_length_grid_plot.py \\
+    python workflows/connection_length/connection_length_grid_plot.py \\
         --json data/archive_may13/all_in_one_array/output/<dir>/design_opt_final.json
 
     # first 10 configs
-    python scripts/connection_length_grid_plot.py --first10
+    python workflows/connection_length/connection_length_grid_plot.py --first10
 
     # full dataset (skips if PNG already exists)
-    python scripts/connection_length_grid_plot.py
+    python workflows/connection_length/connection_length_grid_plot.py
 
     # force re-plot even if PNG exists
-    python scripts/connection_length_grid_plot.py --no_skip
+    python workflows/connection_length/connection_length_grid_plot.py --no_skip
 """
 
 import argparse
@@ -40,7 +40,7 @@ import numpy as np
 
 # ── paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT   = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT   = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 DATA_DIR    = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 OUTPUT_BASE = os.path.join(REPO_ROOT, 'output', 'connection_length_grid')
 
@@ -183,8 +183,7 @@ for i_cfg, config_path in enumerate(config_dirs):
     phis_deg_hi = np.linspace(0, 360, 128, endpoint=False)
 
     if args.vessel == 'json':
-        sys.path.insert(0, SCRIPT_DIR)
-        from vessel_utils import vessel_kisslinger_from_json
+        from preprocessing.vessel import vessel_kisslinger_from_json
         vessel_ks = os.path.join(out_dir, 'vessel_from_json.kisslinger')
         if not os.path.isfile(vessel_ks):
             os.makedirs(out_dir, exist_ok=True)

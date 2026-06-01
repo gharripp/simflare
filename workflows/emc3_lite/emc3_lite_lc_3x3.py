@@ -19,11 +19,11 @@ Prerequisites: the full EMC3-Lite pipeline must already have completed
 
 Usage
 -----
-    python scripts/emc3_lite_lc_3x3.py \\
+    python workflows/emc3_lite/emc3_lite_lc_3x3.py \\
         --json /data/common/raffael.wendlinger/data/jellyfish/singular.json \\
         --run-dir runs/emc3_lite_jellyfish
 
-    python scripts/emc3_lite_lc_3x3.py --no-run   # plot from existing lc_*.txt files
+    python workflows/emc3_lite/emc3_lite_lc_3x3.py --no-run   # plot from existing lc_*.txt files
 """
 
 import argparse
@@ -39,7 +39,7 @@ from matplotlib.lines import Line2D
 import numpy as np
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 EMC3_BIN   = os.path.join(REPO_ROOT, 'ext', 'emc3_lite', 'JOB', 'emc3_lite')
 
 parser = argparse.ArgumentParser(description=__doc__,

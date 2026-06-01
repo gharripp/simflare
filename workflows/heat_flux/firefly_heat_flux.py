@@ -5,10 +5,10 @@ archive JSON.  Uses firefly's heat_load_proxy for fast proxy calculations
 based on finite flux tube field-line reconstruction.
 
 Run with the simflare conda environment:
-    conda run -n simflare python3 scripts/heat_flux.py \\
+    conda run -n simflare python3 workflows/heat_flux/firefly_heat_flux.py \\
         --json data/archive_may13/all_in_one_array/output/<dir>/design_opt_final.json
 
-    conda run -n simflare python3 scripts/heat_flux.py --json data/pf_star_flake/design_tmp.json --n0 1e19 --T0 10 --chi 1.0 --nparticles 50000 --nr 128 --nz 128 --nphi 64
+    conda run -n simflare python3 workflows/heat_flux/firefly_heat_flux.py --json data/pf_star_flake/design_tmp.json --n0 1e19 --T0 10 --chi 1.0 --nparticles 50000 --nr 128 --nz 128 --nphi 64
 
 Physical parameters for heat_load_proxy:
     n0          Background plasma density [m**-3]        (default: 1e19)
@@ -55,7 +55,7 @@ import matplotlib as mpl
 
 # ── paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 DATA_DIR   = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 
 # ── argument parsing ──────────────────────────────────────────────────────────

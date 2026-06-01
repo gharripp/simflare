@@ -13,8 +13,8 @@ The TARGET_PROFILES file is text (~2 GB for typical runs); reading it takes
 1–3 minutes depending on cluster I/O speed.
 
 Usage (from repo root, emsimflare env or simflare env both work):
-    python scripts/emc3_lite_plot_heatflux.py
-    python scripts/emc3_lite_plot_heatflux.py --run-dir runs/emc3_lite_designA
+    python workflows/emc3_lite/emc3_lite_plot_heatflux.py
+    python workflows/emc3_lite/emc3_lite_plot_heatflux.py --run-dir runs/emc3_lite_designA
 """
 
 import argparse
@@ -29,8 +29,7 @@ import numpy as np
 
 # ── paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
-
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 # ── args ──────────────────────────────────────────────────────────────────────
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -49,7 +48,7 @@ DS        = args.downsample   # downsample factor for 2-D map
 
 if not os.path.exists(TP_FILE):
     sys.exit(f'ERROR: TARGET_PROFILES not found at {TP_FILE}\n'
-             f'Run the EMC3-Lite pipeline first:  python scripts/emc3_lite_designA_test.py')
+             f'Run the EMC3-Lite pipeline first:  python workflows/emc3_lite/emc3_lite_designA_test.py')
 
 # ── parse TARGET_PROFILES ─────────────────────────────────────────────────────
 # Format (written by TARGETS.f TARGET_OUT):

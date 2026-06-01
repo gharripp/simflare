@@ -11,8 +11,11 @@
 # ══════════════════════════════════════════════════════════════════════════════
 
 #SBATCH --job-name=Lc_3x3_launch
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/logs/%j/Lc_3x3_launch_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/logs/%j/Lc_3x3_launch_%j.err
+# Launcher's own log (only used when submitted via `sbatch`, not `bash`). The compute
+# and plot jobs log into a shared per-run dir under output/connection_length_grid/,
+# named by the compute job ID (passed via --output below).
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/connection_length_grid/_launch/Lc_3x3_launch_%j.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/connection_length_grid/_launch/Lc_3x3_launch_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --ntasks=1
@@ -64,10 +67,15 @@ echo "Array   : ${ARRAY_SPEC}"
 echo "Vessel  : ${LC_VESSEL}   maxlen=${LC_MAXLEN} m"
 echo ""
 
+# Per-run log dir under the grid output base; %A resolves to the compute array job ID.
+RUN_LOG_BASE="/data/common/raffael.wendlinger/simflare/output/connection_length_grid"
+
 # ── submit compute array ──────────────────────────────────────────────────────
 COMPUTE_JID=$(sbatch --parsable \
     --array="${ARRAY_SPEC}" \
     --export=ALL \
+    --output="${RUN_LOG_BASE}/lc_3x3_%A/slurm_%A_%a.out" \
+    --error="${RUN_LOG_BASE}/lc_3x3_%A/slurm_%A_%a.err" \
     "${SBATCH_DIR}/Lc_array_3x3.sbatch")
 
 if [ $? -ne 0 ] || [ -z "${COMPUTE_JID}" ]; then
@@ -80,6 +88,8 @@ echo "Compute job : ${COMPUTE_JID}  (array ${ARRAY_SPEC})"
 PLOT_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
     --export=ALL \
+    --output="${RUN_LOG_BASE}/lc_3x3_${COMPUTE_JID}/slurm_plot_%j.out" \
+    --error="${RUN_LOG_BASE}/lc_3x3_${COMPUTE_JID}/slurm_plot_%j.err" \
     "${SBATCH_DIR}/Lc_plot_3x3.sbatch")
 
 if [ $? -ne 0 ] || [ -z "${PLOT_JID}" ]; then
@@ -89,4 +99,4 @@ fi
 echo "Plot job    : ${PLOT_JID}  (waits for ${COMPUTE_JID})"
 echo ""
 echo "Monitor : squeue -u \$USER"
-echo "Logs    : output/logs/${COMPUTE_JID}/  and  output/logs/${PLOT_JID}/"
+echo "Logs    : output/connection_length_grid/lc_3x3_${COMPUTE_JID}/  (compute + plot)"

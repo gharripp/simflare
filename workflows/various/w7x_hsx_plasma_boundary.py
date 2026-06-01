@@ -9,7 +9,7 @@ HSX   — no VMEC equilibrium is bundled in this repo; the surface is constructe
 Outputs go to:  output/w7x_hsx_plasma_boundary/
 
 Run from repository root:
-  conda run -n simsopt_env python scripts/w7x_hsx_plasma_boundary.py
+  conda run -n simsopt_env python workflows/various/w7x_hsx_plasma_boundary.py
 """
 
 import os
@@ -43,7 +43,7 @@ if CADQUERY_AVAILABLE:
 # ── paths ─────────────────────────────────────────────────────────────────────
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 TEST_FILES = os.path.join(REPO_ROOT, "simsopt", "tests", "test_files")
 
 W7X_WOUT = os.path.join(

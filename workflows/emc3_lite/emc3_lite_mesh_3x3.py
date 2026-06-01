@@ -5,7 +5,7 @@ EMC3-Lite 3×3 magnetic-mesh cross-section plot.
 Reads GRID_3D.txt (the 3D flux-tube mesh written by EMC3-Lite's MESH step) and
 draws the mesh on top of the vessel + LCFS at 9 toroidal angles spread across
 one stellarator-symmetric half-period.  Style matches the FLARE mmesh 3×3 plot
-in `scripts/heat_flux.py`:
+in `workflows/heat_flux/firefly_heat_flux.py`:
 
   • Vessel contour from WALL_DIV/vessel.kisslinger — solid black, light-grey fill
   • LCFS from the simsopt JSON — white fill, dashed black outline
@@ -18,7 +18,7 @@ Prerequisites: the full EMC3-Lite pipeline must have produced GRID_3D.txt
 
 Usage
 -----
-    python scripts/emc3_lite_mesh_3x3.py \\
+    python workflows/emc3_lite/emc3_lite_mesh_3x3.py \\
         --json    /data/common/raffael.wendlinger/data/jellyfish/singular.json \\
         --run-dir runs/emc3_lite/singular
 """
@@ -33,8 +33,7 @@ from matplotlib.lines import Line2D
 import numpy as np
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
-
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument('--json', default=None, metavar='FILE',

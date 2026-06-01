@@ -1,7 +1,9 @@
 #!/bin/bash
 #SBATCH --job-name=heat_flux_diag
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/logs/heat_flux_diag_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/logs/heat_flux_diag_%j.err
+# Logs co-located with the run output. heat_flux_diagnostic.py writes to runs/heat_flux/<config_tag>;
+# config_tag = basename(dirname(JSON)) = orginal_designs. Update the path if --json changes.
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/heat_flux/orginal_designs/slurm_%j.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/runs/heat_flux/orginal_designs/slurm_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --ntasks=1
@@ -31,7 +33,7 @@ echo ""
 # Secondary knobs if it still fails: vary --np-mesh (lower = fewer poloidal cells
 # that can go non-convex) and --delta-r (thinner layers).
 
-python scripts/heat_flux_diagnostic.py \
+python workflows/heat_flux/heat_flux_diagnostic.py \
     --json /data/common/raffael.wendlinger/data/orginal_designs/designA_after_scaled.json \
     --vessel extended \
     --n0 1e19 \

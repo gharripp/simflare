@@ -50,7 +50,7 @@ echo "outdir:  ${HF_OUTDIR}"
 echo ""
 
 # ── compute ───────────────────────────────────────────────────────────────────
-python scripts/mmesh_phi_slice.py \
+python workflows/heat_flux/mmesh_phi_slice.py \
     --mmesh   "${HF_MMESH}"               \
     --phi_idx "${SLURM_ARRAY_TASK_ID}"    \
     --n_phi   "${HF_N_PHI}"               \

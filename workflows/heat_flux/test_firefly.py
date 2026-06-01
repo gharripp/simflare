@@ -10,7 +10,7 @@ Loads an existing mmesh.nc + pfc.nc and runs:
   5. heat flux 3×3 — vessel coloured by heat flux at 9 toroidal angles
 
 Usage (from repo root):
-    python scripts/test_firefly.py \\
+    python workflows/heat_flux/test_firefly.py \\
         --mmesh  runs/heat_flux/orginal_designs/mmesh.nc \\
         --pfc    runs/heat_flux/orginal_designs/pfc.nc \\
         --json   /data/common/raffael.wendlinger/data/orginal_designs/designA_after_scaled.json \\
@@ -42,7 +42,7 @@ OUTDIR     = os.path.abspath(args.outdir) if args.outdir else os.path.dirname(MM
 os.makedirs(OUTDIR, exist_ok=True)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 DATA_DIR   = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 
 for p, label in [(MMESH_PATH, 'mmesh'), (PFC_PATH, 'pfc')]:

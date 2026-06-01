@@ -46,7 +46,7 @@ echo "outdir:  ${OUTDIR}"
 echo ""
 
 # ── plot ──────────────────────────────────────────────────────────────────────
-python scripts/connection_length_grid_plot.py \
+python workflows/connection_length/connection_length_grid_plot.py \
     --json   "${JSON_PATH}" \
     --n_phi  "${N_PHI}"     \
     --vessel "${VESSEL}"    \

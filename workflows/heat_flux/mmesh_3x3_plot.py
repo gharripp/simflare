@@ -10,7 +10,7 @@ Output:
     <outdir>/mmesh_3x3.png
 
 Usage (from repo root):
-    python scripts/mmesh_3x3_plot.py \\
+    python workflows/heat_flux/mmesh_3x3_plot.py \\
         --outdir runs/heat_flux/mmesh_3x3_orginal_designs_12345 \\
         --n_phi  9 \\
         --title  "Design A — coarse mesh (np=60, dr=5mm)"

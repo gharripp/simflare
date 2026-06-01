@@ -3,7 +3,7 @@
 Quick visualizer for mmesh.nc / mmesh_error.nc files.
 
 Usage:
-    python scripts/plot_mmesh.py <mmesh.nc> [--vessel extended] [--json design.json]
+    python workflows/heat_flux/plot_mmesh.py <mmesh.nc> [--vessel extended] [--json design.json]
 
 Produces:
     mmesh_overview.png   — 4 cross-sections evenly distributed across half-period
@@ -53,7 +53,7 @@ VESSEL_UNITS = 'cm'
 if args.vessel:
     from moose.geometry.surfaces.torosurf import Torosurf
     SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-    REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
+    REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
     DATA_DIR   = os.path.join(os.path.dirname(REPO_ROOT), 'data')
     vpath = args.vessel
     if not os.path.exists(vpath):

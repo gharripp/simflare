@@ -7,8 +7,10 @@
 #   sbatch --dependency=afterok:${COMPUTE_JOB} scripts/sbatch/Lc_plot_3x3.sbatch
 
 #SBATCH --job-name=3x3_Lc_plot
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/logs/%j/3x3_Lc_plot_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/logs/%j/3x3_Lc_plot_%j.err
+# NOTE: --output/--error are overridden by Lc_3x3.sbatch so logs land in the per-run
+# dir alongside the compute logs. This static path is the fallback for direct submit.
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/connection_length_grid/lc_3x3_%j/slurm_plot_%j.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/connection_length_grid/lc_3x3_%j/slurm_plot_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --ntasks=1
@@ -42,7 +44,7 @@ echo "Mode : ${MODE}"
 echo ""
 
 if [ "${MODE}" = "single" ]; then
-    python scripts/connection_length_grid_plot.py \
+    python workflows/connection_length/connection_length_grid_plot.py \
         --json    "${JSON_PATH}" \
         --n_phi   "${N_PHI}"     \
         --vessel  "${VESSEL}"    \
@@ -52,7 +54,7 @@ if [ "${MODE}" = "single" ]; then
         --nz      "${NZ}"        \
         --nphi    "${NPHI}"
 elif [ "${MODE}" = "dataset" ]; then
-    python scripts/connection_length_grid_plot.py \
+    python workflows/connection_length/connection_length_grid_plot.py \
         --dataset "${DATASET_DIR}" \
         --n_phi   "${N_PHI}"       \
         --vessel  "${VESSEL}"      \

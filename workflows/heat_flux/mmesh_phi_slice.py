@@ -6,7 +6,7 @@ One SLURM array task calls this script for a single phi_idx.  The plot
 script (mmesh_3x3_plot.py) reassembles all slices into a 3×3 figure.
 
 Usage (from repo root):
-    python scripts/mmesh_phi_slice.py \\
+    python workflows/heat_flux/mmesh_phi_slice.py \\
         --mmesh  runs/heat_flux/orginal_designs/mmesh.nc \\
         --phi_idx 4 \\
         --n_phi   9 \\
@@ -19,7 +19,7 @@ import argparse, os, sys
 import numpy as np
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 DATA_DIR   = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 
 parser = argparse.ArgumentParser(description=__doc__,

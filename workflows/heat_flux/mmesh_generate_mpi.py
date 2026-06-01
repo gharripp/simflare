@@ -7,7 +7,7 @@ Only rank 0 writes tag files and prints progress.
 
 Called automatically from heat_flux.py when SLURM_NTASKS > 1.
 Direct use (from repo root):
-    srun -n 32 python scripts/mmesh_generate_mpi.py \\
+    srun -n 32 python workflows/heat_flux/mmesh_generate_mpi.py \\
         --outdir  runs/heat_flux/<tag>/ \\
         --mgrid   runs/heat_flux/<tag>/mgrid_nr128_nz128_nphi64.nc \\
         --vessel  /data/.../extended_vessel.kisslinger \\

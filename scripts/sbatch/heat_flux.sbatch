@@ -1,7 +1,9 @@
 #!/bin/bash
 #SBATCH --job-name=heat_flux
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/logs/heat_flux_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/logs/heat_flux_%j.err
+# Logs co-located with the run output. heat_flux.py writes to runs/heat_flux/<config_tag>;
+# config_tag = basename(dirname(JSON)) = jellyfish. Update the path if --json changes.
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/heat_flux/jellyfish/slurm_%j.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/runs/heat_flux/jellyfish/slurm_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 # FLARE's mmesh generator uses MPI (not OpenMP): ntasks controls the speedup.
@@ -31,7 +33,7 @@ echo ""
 # np-mesh=60 and delta-r=0.005 give a coarser mesh (~80-150K tubes) suitable for
 # heat load proxy calculations without excessive memory or run time.
 
-python scripts/heat_flux.py \
+python workflows/heat_flux/firefly_heat_flux.py \
     --json /data/common/raffael.wendlinger/data/jellyfish/singular.json \
     --vessel json \
     --n0 1e19 \

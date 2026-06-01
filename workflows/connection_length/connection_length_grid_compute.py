@@ -7,12 +7,12 @@ Each array task handles exactly one phi slice for one config.  After all tasks
 finish, run connection_length_grid_plot.py to assemble the 3×3 PNG.
 
 Single-config mode (--array=0-8, phi_idx = SLURM_ARRAY_TASK_ID):
-    python scripts/connection_length_grid_compute.py \\
+    python workflows/connection_length/connection_length_grid_compute.py \\
         --json /path/to/design_opt_final.json \\
         --phi_idx ${SLURM_ARRAY_TASK_ID}
 
 Dataset mode (--array=0-N*n_phi-1, decode both indices from task ID):
-    python scripts/connection_length_grid_compute.py \\
+    python workflows/connection_length/connection_length_grid_compute.py \\
         --dataset /path/to/dataset \\
         --config_idx $((SLURM_ARRAY_TASK_ID / N_PHI)) \\
         --phi_idx    $((SLURM_ARRAY_TASK_ID % N_PHI))
@@ -32,7 +32,7 @@ import numpy as np
 
 # ── paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT   = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT   = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 DATA_DIR    = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 OUTPUT_BASE = os.path.join(REPO_ROOT, 'output', 'connection_length_grid')
 
@@ -155,8 +155,7 @@ phis_deg_hi = np.linspace(0, 360, 128, endpoint=False)
 
 # ── vessel: bounds for mgrid domain ──────────────────────────────────────────
 if args.vessel == 'json':
-    sys.path.insert(0, SCRIPT_DIR)
-    from vessel_utils import vessel_kisslinger_from_json
+    from preprocessing.vessel import vessel_kisslinger_from_json
     vessel_ks = os.path.join(out_base, 'vessel_from_json.kisslinger')
     if not os.path.isfile(vessel_ks):
         os.makedirs(os.path.dirname(vessel_ks), exist_ok=True)

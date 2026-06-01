@@ -34,7 +34,7 @@ echo "outdir: ${HF_OUTDIR}"
 echo ""
 
 # ── plot ──────────────────────────────────────────────────────────────────────
-python scripts/mmesh_3x3_plot.py \
+python workflows/heat_flux/mmesh_3x3_plot.py \
     --outdir "${HF_OUTDIR}" \
     --n_phi  "${HF_N_PHI}"  \
     --title  "${HF_TITLE}"

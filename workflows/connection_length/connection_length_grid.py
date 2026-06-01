@@ -18,20 +18,20 @@ Output:
 
 Run examples:
     # single specific JSON
-    conda run -n simflare python3 scripts/connection_length_grid.py \\
+    conda run -n simflare python3 workflows/connection_length/connection_length_grid.py \\
         --json data/archive_may13/all_in_one_array/output/<dir>/design_opt_final.json
 
     # single debug config (first one found in dataset)
-    conda run -n simflare python3 scripts/connection_length_grid.py --debug
+    conda run -n simflare python3 workflows/connection_length/connection_length_grid.py --debug
 
     # first 10 configs
-    conda run -n simflare python3 scripts/connection_length_grid.py --first10
+    conda run -n simflare python3 workflows/connection_length/connection_length_grid.py --first10
 
     # all configs
-    conda run -n simflare python3 scripts/connection_length_grid.py
+    conda run -n simflare python3 workflows/connection_length/connection_length_grid.py
 
     # custom dataset, lower resolution
-    conda run -n simflare python3 scripts/connection_length_grid.py \\
+    conda run -n simflare python3 workflows/connection_length/connection_length_grid.py \\
         --dataset data/archive_may13/all_in_one_array/output \\
         --vessel origami --res 64 --nr 32 --nz 32 --nphi 32
 """
@@ -50,7 +50,7 @@ import numpy as np
 
 # ── paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT   = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT   = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 DATA_DIR    = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 OUTPUT_BASE = os.path.join(REPO_ROOT, 'output', 'connection_length_grid')
 
@@ -262,8 +262,7 @@ for i_cfg, config_path in enumerate(config_dirs):
     print(f'  nfp={nfp},  {_count_coils(bs)} coils,  surface mpol={surf.mpol} ntor={surf.ntor}')
 
     if args.vessel == 'json':
-        sys.path.insert(0, SCRIPT_DIR)
-        from vessel_utils import vessel_kisslinger_from_json
+        from preprocessing.vessel import vessel_kisslinger_from_json
         _vessel_ks = os.path.join(out_dir, 'vessel_from_json.kisslinger')
         if not os.path.isfile(_vessel_ks):
             os.makedirs(out_dir, exist_ok=True)

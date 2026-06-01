@@ -1,7 +1,8 @@
 #!/bin/bash
 #SBATCH --job-name=test_firefly
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/logs/test_firefly_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/logs/test_firefly_%j.err
+# Logs co-located with the run output (matches the --outdir below).
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/heat_flux/orginal_designs/slurm_%j.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/runs/heat_flux/orginal_designs/slurm_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --ntasks=1
@@ -21,7 +22,7 @@ export PYTHONUNBUFFERED=1
 echo "Python: $(which python) $(python --version)"
 echo ""
 
-python scripts/test_firefly.py \
+python workflows/heat_flux/test_firefly.py \
     --mmesh  runs/heat_flux/orginal_designs/mmesh.nc \
     --pfc    runs/heat_flux/orginal_designs/pfc.nc \
     --json   /data/common/raffael.wendlinger/data/orginal_designs/designA_after_scaled.json \

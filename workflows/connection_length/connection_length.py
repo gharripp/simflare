@@ -5,10 +5,10 @@ archive JSON.  The mgrid is generated on-the-fly from the JSON's BiotSavart
 field so the domain is always matched to the configuration.
 
 Run with the simflare conda environment:
-    conda run -n simflare python3 scripts/connection_length.py \\
+    conda run -n simflare python3 workflows/connection_length/connection_length.py \\
         --json data/archive_may13/all_in_one_array/output/<dir>/design_opt_final.json
 
-    conda run -n simflare python3 scripts/connection_length.py \\
+    conda run -n simflare python3 workflows/connection_length/connection_length.py \\
         --json path/to/design_opt_final.json --vessel origami --phi 0.7854 \\
         --res 128 --nr 32 --nz 32 --nphi 32
 """
@@ -37,7 +37,7 @@ from simsopt.geo   import SurfaceXYZTensorFourier
 
 # ── paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 DATA_DIR   = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 
 # ── argument parsing ──────────────────────────────────────────────────────────

@@ -11,7 +11,7 @@ major step so that partial failures can be diagnosed visually:
   Step 4 – heat load proxy result on the vessel wall
 
 Usage (same as heat_flux.py):
-    python scripts/heat_flux_diagnostic.py \\
+    python workflows/heat_flux/heat_flux_diagnostic.py \\
         --json /data/.../star_flake.json \\
         --vessel even_bigger_torus \\
         --n0 1e19 --T0 10 --chi 1.0 --nparticles 50000 \\
@@ -51,7 +51,7 @@ import matplotlib as mpl
 
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 DATA_DIR   = os.path.join(os.path.dirname(REPO_ROOT), 'data')
 
 # ── argument parsing ──────────────────────────────────────────────────────────

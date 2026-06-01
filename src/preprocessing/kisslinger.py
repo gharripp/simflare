@@ -126,7 +126,7 @@ def pillpipe_to_kisslinger(
     from the cylindrical phi (which is the case for PillPipeSDF away from the
     symmetry planes).
 
-    Delegates to vessel_kisslinger_from_json in scripts/vessel_utils.py.
+    Delegates to vessel_kisslinger_from_json in preprocessing.vessel.
     Idempotent — skips generation if the file already exists.
     """
     out_path = Path(out_path)
@@ -134,7 +134,7 @@ def pillpipe_to_kisslinger(
         print(f'  Using cached PillPipe Kisslinger: {out_path.name}')
         return out_path
 
-    from scripts.vessel_utils import vessel_kisslinger_from_json
+    from preprocessing.vessel import vessel_kisslinger_from_json
 
     # vessel_kisslinger_from_json expects the full loaded data list, but we
     # already have the sdf object.  Wrap it so the internal _find() locates it.

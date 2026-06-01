@@ -1,7 +1,10 @@
 #!/bin/bash
 #SBATCH --job-name=3x3_Lc_data
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/logs/%j/3x3_Lc_data_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/logs/%j/3x3_Lc_data_%j.err
+# Logs co-located with the run output. connection_length_grid.py writes per-config
+# subdirs under output/connection_length_grid/; this job spans the whole dataset, so
+# its logs go in a job-scoped subdir at that base.
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/connection_length_grid/grid_%j/slurm_%j.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/connection_length_grid/grid_%j/slurm_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --ntasks=1
@@ -21,7 +24,7 @@ conda activate /data/common/raffael.wendlinger/envs/simflare
 echo "Python: $(which python) $(python --version)"
 echo ""
 
-python scripts/connection_length_grid.py \
+python workflows/connection_length/connection_length_grid.py \
     --dataset /data/common/raffael.wendlinger/data/archive_may13/all_in_one_array/output \
     --vessel extended \
     --res 512 \

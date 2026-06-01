@@ -17,8 +17,10 @@
 #   sbatch --dependency=afterok:<jobid> scripts/sbatch/origami_opt_stage3.sbatch
 # ──────────────────────────────────────────────────────────────────────────────
 #SBATCH --job-name=origami_opt
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/output/logs/%j/origami_opt_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/output/logs/%j/origami_opt_%j.err
+# Logs go in a self-contained per-run dir (this pipeline has no single config output
+# dir — it writes to _origami_opt/output_* and output/heat_flux/<tag>).
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/origami_opt/%j/origami_opt_%j.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/runs/origami_opt/%j/origami_opt_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --ntasks=1
@@ -31,9 +33,7 @@ set -euo pipefail
 USER_DATA="/data/common/raffael.wendlinger"
 ENV_PATH="${USER_DATA}/envs/simflare"
 ORIGAMI_DIR="${USER_DATA}/simflare/star_lite_design/_origami_opt"
-LOG_DIR="${USER_DATA}/simflare/output/logs"
-
-mkdir -p "${LOG_DIR}"
+RUN_DIR="${USER_DATA}/simflare/runs/origami_opt/${SLURM_JOB_ID}"
 
 echo "================================================================"
 echo "Origami vessel optimisation pipeline"
@@ -98,7 +98,7 @@ cd "${USER_DATA}/simflare"
 
 DESIGN_JSON="${ORIGAMI_DIR}/output_origami/design_opt_final.json"
 
-python scripts/heat_flux.py \
+python workflows/heat_flux/firefly_heat_flux.py \
     --json        "${DESIGN_JSON}" \
     --vessel      json \
     --n0          1e19 \
@@ -140,5 +140,5 @@ echo "================================================================"
 echo "Pipeline complete at $(date)"
 echo "Optimised design  : ${DESIGN_JSON}"
 echo "Heat flux output  : ${HFLUX_OUT_DIR}"
-echo "Log               : ${LOG_DIR}/origami_opt_${SLURM_JOB_ID}.out"
+echo "Log               : ${RUN_DIR}/origami_opt_${SLURM_JOB_ID}.out"
 echo "================================================================"

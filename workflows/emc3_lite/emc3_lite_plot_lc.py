@@ -12,9 +12,9 @@ file from the same run directory.  Produces one PDF:
 Units: LC.txt stores R, Z in cm and Lc in cm.  All are converted to metres here.
 
 Usage (from repo root):
-    python scripts/emc3_lite_plot_lc.py
-    python scripts/emc3_lite_plot_lc.py --run-dir runs/emc3_lite_designA
-    python scripts/emc3_lite_plot_lc.py --lc-max 20   # cap colorbar at 20 m
+    python workflows/emc3_lite/emc3_lite_plot_lc.py
+    python workflows/emc3_lite/emc3_lite_plot_lc.py --run-dir runs/emc3_lite_designA
+    python workflows/emc3_lite/emc3_lite_plot_lc.py --lc-max 20   # cap colorbar at 20 m
 """
 
 import argparse
@@ -25,8 +25,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
-
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument('--run-dir', default=os.path.join(REPO_ROOT, 'runs', 'emc3_lite', 'designA_after_scaled'),

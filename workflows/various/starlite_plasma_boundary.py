@@ -7,7 +7,7 @@ BoozerSurface.surface on a fine grid, and writes:
   output/starlite_plasma_boundary/starlite_<config>.step  (CadQuery, faceted B-rep)
 
 Run from the repository root:
-  python scripts/starlite_plasma_boundary.py
+  python workflows/various/starlite_plasma_boundary.py
 """
 
 import os
@@ -40,8 +40,7 @@ if CADQUERY_AVAILABLE:
 # ── paths ────────────────────────────────────────────────────────────────────
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT  = os.path.dirname(SCRIPT_DIR)
-
+REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 CONFIG_PATH = os.path.join(
     REPO_ROOT, "simsopt", "src", "simsopt", "configs", "STAR_Lite-A.json"
 )
