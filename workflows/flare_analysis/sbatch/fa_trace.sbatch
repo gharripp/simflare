@@ -15,13 +15,13 @@
 
 USER_DATA="/data/common/raffael.wendlinger"
 ENV_PATH="${USER_DATA}/envs/simflare"
-JSON_PATH="${FA_JSON:?FA_JSON must be set}"
-VESSEL="${FA_VESSEL:-extended}"
-NR="${FA_NR:-128}"; NZ="${FA_NZ:-128}"; NPHI="${FA_NPHI:-64}"
-OUTDIR="${FA_OUTDIR:?FA_OUTDIR must be set}"
-MGRID_DIR="${FA_MGRID_DIR:-${OUTDIR}/mgrid}"
-N_TURNS="${FA_TRACE_TURNS:-10}"
-N_LINES="${FA_TRACE_LINES:-4}"
+JSON_PATH="${JSON:?JSON must be set}"
+VESSEL="${VESSEL:-extended}"
+NR="${NR:-128}"; NZ="${NZ:-128}"; NPHI="${NPHI:-64}"
+OUTDIR="${OUTDIR:?OUTDIR must be set}"
+MGRID_DIR="${MGRID_DIR:-${OUTDIR}/mgrid}"
+N_TURNS="${TRACE_TURNS:-10}"
+N_LINES="${TRACE_LINES:-4}"
 
 source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
 conda activate "${ENV_PATH}"

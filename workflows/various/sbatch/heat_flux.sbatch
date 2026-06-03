@@ -43,7 +43,7 @@ python workflows/heat_flux/firefly_heat_flux.py \
     --nr 128 \
     --nz 128 \
     --nphi 64 \
-    --nt 36 \
+    --nt 90 \
     --np-mesh 60 \
     --delta-r 0.005 \
     --sol-inner 0.001 \

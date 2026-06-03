@@ -10,54 +10,58 @@
 #   4. fa_strike       strike points + density (2D/3D) (depends on setup)
 #   5. connection_length 3×3 Lc grid  (reuses workflows/connection_length, independent)
 #
-# Usage (from repo root) — FA_JSON is REQUIRED, no default:
-#   FA_JSON=/data/common/raffael.wendlinger/data/star_flake/star_flake.json \
+# Usage (from repo root) — JSON is REQUIRED, no default:
+#   JSON=/data/common/raffael.wendlinger/data/star_flake/star_flake.json \
 #       bash workflows/flare_analysis/sbatch/flare_analysis.sh
 #
 # Common overrides:
-#   FA_VESSEL=json           # extract vessel from the design SDF (else: extended)
-#   FA_NR=256 FA_NZ=256      # mgrid resolution
-#   FA_STEPS="poincare strike"   # run only a subset (default: all five)
+#   VESSEL=json           # extract vessel from the design SDF (else: extended)
+#   NR=256 NZ=256      # mgrid resolution
+#   STEPS="poincare strike"   # run only a subset (default: all five)
 # ══════════════════════════════════════════════════════════════════════════════
 
 set -euo pipefail
 cd /data/common/raffael.wendlinger/simflare
 
-if [[ -z "${FA_JSON:-}" ]]; then
-    echo "ERROR: FA_JSON must be set (path to the design JSON)." >&2
-    echo "  e.g. FA_JSON=/data/.../star_flake/star_flake.json bash $0" >&2
+if [[ -z "${JSON:-}" ]]; then
+    echo "ERROR: JSON must be set (path to the design JSON)." >&2
+    echo "  e.g. JSON=/data/.../star_flake/star_flake.json bash $0" >&2
     exit 1
 fi
-if [[ ! -f "${FA_JSON}" ]]; then
-    echo "ERROR: FA_JSON not found: ${FA_JSON}" >&2
+if [[ ! -f "${JSON}" ]]; then
+    echo "ERROR: JSON not found: ${JSON}" >&2
     exit 1
 fi
 
-export FA_VESSEL="${FA_VESSEL:-extended}"
-export FA_NR="${FA_NR:-128}"
-export FA_NZ="${FA_NZ:-128}"
-export FA_NPHI="${FA_NPHI:-64}"
-FA_STEPS="${FA_STEPS:-poincare trace diffusion strike lc}"
+export VESSEL="${VESSEL:-json}"
+export NR="${NR:-128}"
+export NZ="${NZ:-128}"
+export NPHI="${NPHI:-64}"
+STEPS="${STEPS:-poincare trace diffusion strike lc}"
 
-CONFIG_TAG=$(basename "$(dirname "${FA_JSON}")")
+CONFIG_TAG=$(basename "$(dirname "${JSON}")")
+# append the vessel name (e.g. "_origami") so variants don't collide; 'json'
+# (the design's own SDF) stays blank as it's the default.
+VESSEL_TAG=""
+[[ "${VESSEL}" != "json" ]] && VESSEL_TAG="_${VESSEL}"
 RUNS_BASE="/data/common/raffael.wendlinger/simflare/runs/flare_analysis"
-RUN_DIR="${RUNS_BASE}/${CONFIG_TAG}"          # named after the design's folder
+RUN_DIR="${RUNS_BASE}/${CONFIG_TAG}${VESSEL_TAG}"   # design folder + vessel variant
 LOG_DIR="${RUN_DIR}/logs"                     # all SLURM logs land here
-export FA_OUTDIR="${RUN_DIR}"
-export FA_MGRID_DIR="${RUN_DIR}/mgrid"
-mkdir -p "${RUN_DIR}" "${FA_MGRID_DIR}" "${LOG_DIR}"
+export OUTDIR="${RUN_DIR}"
+export MGRID_DIR="${RUN_DIR}/mgrid"
+mkdir -p "${RUN_DIR}" "${MGRID_DIR}" "${LOG_DIR}"
 
 # keep a copy of the design JSON at the run-folder root (provenance)
-cp -f "${FA_JSON}" "${RUN_DIR}/$(basename "${FA_JSON}")"
+cp -f "${JSON}" "${RUN_DIR}/$(basename "${JSON}")"
 
 SB="workflows/flare_analysis/sbatch"
 
 echo "=== Submitting flare_analysis bundle ==="
-echo "  JSON:    ${FA_JSON}"
+echo "  JSON:    ${JSON}"
 echo "  Config:  ${CONFIG_TAG}"
-echo "  Vessel:  ${FA_VESSEL}"
-echo "  mgrid:   ${FA_NR}x${FA_NZ}x${FA_NPHI}"
-echo "  Steps:   ${FA_STEPS}"
+echo "  Vessel:  ${VESSEL}"
+echo "  mgrid:   ${NR}x${NZ}x${NPHI}"
+echo "  Steps:   ${STEPS}"
 echo "  Run dir: ${RUN_DIR}"
 echo ""
 
@@ -79,16 +83,16 @@ submit_dep() {   # $1 = step tag, $2 = sbatch file
     echo "  [+] ${tag}    job ${jid}  (after ${SETUP_JOB})"
 }
 
-[[ " ${FA_STEPS} " == *" poincare "*  ]] && submit_dep poincare  "${SB}/fa_poincare.sbatch"
-[[ " ${FA_STEPS} " == *" trace "*     ]] && submit_dep trace     "${SB}/fa_trace.sbatch"
-[[ " ${FA_STEPS} " == *" diffusion "* ]] && submit_dep diffusion "${SB}/fa_diffusion.sbatch"
-[[ " ${FA_STEPS} " == *" strike "*    ]] && submit_dep strike    "${SB}/fa_strike.sbatch"
+[[ " ${STEPS} " == *" poincare "*  ]] && submit_dep poincare  "${SB}/fa_poincare.sbatch"
+[[ " ${STEPS} " == *" trace "*     ]] && submit_dep trace     "${SB}/fa_trace.sbatch"
+[[ " ${STEPS} " == *" diffusion "* ]] && submit_dep diffusion "${SB}/fa_diffusion.sbatch"
+[[ " ${STEPS} " == *" strike "*    ]] && submit_dep strike    "${SB}/fa_strike.sbatch"
 
 # ── 5. connection-length 3×3 (reuse existing pipeline; independent of setup) ──
-if [[ " ${FA_STEPS} " == *" lc "* ]]; then
-    export LC_JSON="${FA_JSON}"
-    export LC_VESSEL="${FA_VESSEL}"
-    export LC_NR="${FA_NR}" LC_NZ="${FA_NZ}" LC_NPHI="${FA_NPHI}"
+if [[ " ${STEPS} " == *" lc "* ]]; then
+    export LC_JSON="${JSON}"
+    export LC_VESSEL="${VESSEL}"
+    export LC_NR="${NR}" LC_NZ="${NZ}" LC_NPHI="${NPHI}"
     export LC_OUTDIR="${RUN_DIR}/connection_length"
     mkdir -p "${LC_OUTDIR}/phi_data" "${LC_OUTDIR}/logs"
     LC_COMPUTE=$(sbatch --parsable \

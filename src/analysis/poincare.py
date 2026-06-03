@@ -58,6 +58,13 @@ def generate_poincare_sections(
 
     output = Path(output)
     stem = str(output.with_suffix(''))          # FLARE appends _<k>.dat per section
+    # FLARE writes the per-section files via an internal write into a
+    # character(len=120) buffer (poincare_map_grid.f90 ~L133); a deep absolute
+    # run-dir path + "_<k>.dat" overflows it with a Fortran "End of record"
+    # crash.  FLARE runs cwd-relative (setup_flare_model chdir's into the run
+    # dir), so hand it the shortest equivalent path (relative to cwd) while we
+    # keep absolute names for our own bookkeeping below.
+    flare_output = min(str(output), os.path.relpath(str(output)), key=len)
 
     half_period = 180.0 / nfp                    # stellarator-symmetric domain
     if n_plot <= 1:
@@ -77,7 +84,7 @@ def generate_poincare_sections(
         z0=z0, phi0=phi0_deg,
         nsym=nfp, phi_section=phi0_deg,
         npoints=npoints, nsections=nsections_call, bounded=bounded,
-        output=str(output))
+        output=flare_output)
 
     # keep the first n_plot section files (0→180/nfp); drop redundant mirrors
     kept: list[str] = []

@@ -5,6 +5,9 @@ accumulated while getting the `heat_flux.py` / `heat_flux_diagnostic.py` pipelin
 working on the Hampton cluster.
 
 For the detailed FLARE library patches, see [flare_mmesh_patches.md](flare_mmesh_patches.md).
+For how the mesh parameters are set (there is no `mmesh.ctr`), the unstructured-vs-EMC3-EIRENE
+mesh distinction, and why guiding contours don't apply here, see
+[firefly_mesh_vs_eirene_mesh.md](firefly_mesh_vs_eirene_mesh.md).
 
 ---
 

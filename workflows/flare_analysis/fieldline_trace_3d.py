@@ -34,13 +34,18 @@ p.add_argument('--n_turns', type=float, default=10.0, help='toroidal turns per d
 p.add_argument('--n_lines', type=int, default=4, help='launch points axis→edge (default 4)')
 p.add_argument('--steps_per_deg', type=float, default=1.0)
 p.add_argument('--phi0', type=float, default=0.0, help='launch toroidal angle [deg]')
+p.add_argument('--n_lcfs', type=int, default=4,
+               help='number of LCFS RZ reference slices over the rendered wedge (default 4; 0 to disable)')
+p.add_argument('--wall_phi_span', type=float, default=90.0,
+               help='toroidal extent [deg] of the vessel wedge to render (default 90; 360 for full torus)')
 args = p.parse_args()
 
 outdir = os.path.abspath(args.outdir or os.path.join(REPO_ROOT, 'runs', 'flare_analysis', 'fieldline_trace'))
 os.makedirs(outdir, exist_ok=True)
 
 sys.path.insert(0, os.path.join(REPO_ROOT, 'src'))
-from preprocessing.flare_model import setup_flare_model, lcfs_geometry, wall_surface_xyz
+from preprocessing.flare_model import (setup_flare_model, lcfs_geometry,
+                                        lcfs_rz_closed, wall_surface_xyz)
 from analysis.fieldline_3d import trace_fieldlines
 from plotting.fieldline_3d import plot_fieldlines_3d, plot_fieldline_poloidal
 
@@ -64,11 +69,30 @@ traces = trace_fieldlines(
     steps_per_deg=args.steps_per_deg, both_directions=True,
     stop_at_boundary=True)
 
-wall = wall_surface_xyz(fm.vessel_file, units=fm.vessel_units, n_phi=181, n_theta=160)
+# render only a toroidal wedge of the vessel (default 90°) as translucent context
+phi_lo = args.phi0
+phi_hi = args.phi0 + args.wall_phi_span
+# scale toroidal sampling to the wedge so resolution stays ~constant per degree
+n_phi_wall = max(2, int(round(181 * args.wall_phi_span / 360.0)))
+wall = wall_surface_xyz(fm.vessel_file, units=fm.vessel_units,
+                        n_phi=n_phi_wall, n_theta=160,
+                        phi_start_deg=phi_lo, phi_end_deg=phi_hi)
+print(f'  vessel wedge: phi∈[{phi_lo:.1f}, {phi_hi:.1f}] deg')
+
+# a few LCFS R-Z slices spread across the rendered wedge, as a 3D shape reference
+lcfs_slices = []
+if args.n_lcfs > 0:
+    for phi_deg in np.linspace(phi_lo, phi_hi, args.n_lcfs):
+        rz = lcfs_rz_closed(fm.surf, float(phi_deg))
+        if rz is not None:
+            lcfs_slices.append((float(phi_deg), rz[0], rz[1]))
+    print(f'  LCFS reference slices at phi [deg]: '
+          f'{[round(s[0], 1) for s in lcfs_slices]}')
 
 title = f'Field-line traces — {os.path.basename(args.json)}  (vessel: {fm.vessel_label})'
-plot_fieldlines_3d(traces, title=title, wall=wall,
-                   out_path=os.path.join(outdir, 'fieldline_trace_3d.png'))
+plot_fieldlines_3d(traces, title=title, wall=wall, lcfs_slices=lcfs_slices,
+                   out_path=os.path.join(outdir, 'fieldline_trace_3d.png'),
+                   views=[(25, -60), (25, 30), (25, 120), (25, 210), (75, -60), (-25, -60)])
 plot_fieldline_poloidal(traces, title=title,
                         out_path=os.path.join(outdir, 'fieldline_trace_rz.png'))
 print('Done.')

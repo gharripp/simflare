@@ -58,7 +58,7 @@ Runnable scripts live under `workflows/<task>/` and run from the repo root:
 |---|---|
 | `workflows/connection_length/connection_length.py` | Connection length $L_c$ at a single $\phi$ slice — generates mgrid on-the-fly, traces field lines, saves PNG |
 | `workflows/connection_length/connection_length_grid.py` | Same but 3×3 grid of 9 $\phi$ slices for a dataset of configs |
-| `workflows/heat_flux/firefly_heat_flux.py` | Heat flux on plasma-facing components via Firefly's heat-load proxy (formerly `scripts/heat_flux.py`) |
+| `workflows/heat_flux/firefly_heat_flux.py` | Heat flux on plasma-facing components via Firefly's heat-load proxy (formerly `scripts/heat_flux.py`). Mesh params are an inline `&MmeshParameters` namelist (no `mmesh.ctr`); see [docs/firefly_mesh_vs_eirene_mesh.md](docs/firefly_mesh_vs_eirene_mesh.md) |
 | `workflows/heat_flux/mmesh_phi_slice.py`, `mmesh_3x3_plot.py`, `plot_mmesh.py` | Magnetic-mesh slicing / visualisation helpers for the heat-flux pipeline |
 | `workflows/emc3_lite/emc3_lite_*.py` | EMC3-Lite mesh / $L_c$ / heat-flux drivers and plots |
 | `workflows/various/starlite_plasma_boundary.py` | Extract / export Star_Lite plasma boundary |

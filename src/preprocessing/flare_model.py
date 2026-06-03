@@ -187,12 +187,13 @@ def wall_surface_xyz(
     n_phi: int = 181,
     n_theta: int = 200,
     phi_end_deg: float = 360.0,
+    phi_start_deg: float = 0.0,
 ) -> dict[str, np.ndarray]:
     """Sample the vessel wall as a structured Cartesian surface.
 
     Slices the `Torosurf` wall at *n_phi* toroidal angles spanning
-    ``[0, phi_end_deg]`` and resamples each R-Z contour to *n_theta* poloidal
-    points (parametrised by poloidal angle about the slice centroid).
+    ``[phi_start_deg, phi_end_deg]`` and resamples each R-Z contour to *n_theta*
+    poloidal points (parametrised by poloidal angle about the slice centroid).
 
     Returns a dict with 2-D arrays ``X, Y, Z`` of shape ``(n_theta, n_phi)`` and
     1-D ``phi_deg`` / ``theta_deg`` axes — suitable for ``plot_surface`` and for
@@ -201,7 +202,7 @@ def wall_surface_xyz(
     from moose.geometry.surfaces.torosurf import Torosurf
 
     vessel = Torosurf.loadtxt(str(vessel_file), units=units)
-    phi_deg = np.linspace(0.0, phi_end_deg, n_phi)
+    phi_deg = np.linspace(phi_start_deg, phi_end_deg, n_phi)
     theta_deg = np.linspace(0.0, 360.0, n_theta, endpoint=False)
     theta_rad = np.radians(theta_deg)
 

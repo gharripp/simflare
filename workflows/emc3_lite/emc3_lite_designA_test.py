@@ -50,7 +50,7 @@ parser.add_argument('--json', default=None, metavar='FILE',
 parser.add_argument('--vessel', default=None, metavar='FILE',
                     help='Vessel Kisslinger file (default: extended_vessel.kisslinger)')
 parser.add_argument('--run-dir', default=None, metavar='DIR',
-                    help='Run directory (default: runs/emc3_lite_<config_name>)')
+                    help='Run directory (default: runs/emc3_lite/<config>_<vessel>)')
 parser.add_argument('--no-run', action='store_true',
                     help='Prepare files but do not execute EMC3-Lite')
 parser.add_argument('--nr',  type=int, default=64, help='Radial grid points (default 64)')
@@ -71,8 +71,11 @@ _default_vessel  = os.path.join(DATA_DIR, 'boundries', 'extended_vessel.kissling
 JSON_PATH        = os.path.abspath(args.json)   if args.json   else _default_json
 VESSEL_FILE      = os.path.abspath(args.vessel) if args.vessel else _default_vessel
 _config_name     = os.path.splitext(os.path.basename(JSON_PATH))[0]
+_vessel_name     = os.path.splitext(os.path.basename(VESSEL_FILE))[0]
+_vessel_name     = _vessel_name[:-len('_vessel')] if _vessel_name.endswith('_vessel') else _vessel_name
 RUN_DIR          = (os.path.abspath(args.run_dir) if args.run_dir
-                    else os.path.join(REPO_ROOT, 'runs', 'emc3_lite', _config_name))
+                    else os.path.join(REPO_ROOT, 'runs', 'emc3_lite',
+                                      f'{_config_name}_{_vessel_name}'))
 
 # ── load design ────────────────────────────────────────────────────────────────
 print(f'\nLoading: {os.path.basename(JSON_PATH)} ...')

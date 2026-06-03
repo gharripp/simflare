@@ -42,6 +42,16 @@ p.add_argument('--patch', type=int, default=1, help='boundary patch index for st
 p.add_argument('--phi0', type=float, default=0.0)
 p.add_argument('--wall_nphi', type=int, default=181, help='wall-render toroidal slices')
 p.add_argument('--wall_ntheta', type=int, default=200, help='wall-render poloidal pts')
+p.add_argument('--phi_min', type=float, default=None,
+               help='min toroidal angle [deg] for the 3D wall render (overrides --wall_phi_span)')
+p.add_argument('--phi_max', type=float, default=None,
+               help='max toroidal angle [deg] for the 3D wall render (overrides --wall_phi_span)')
+p.add_argument('--wall_phi_span', type=float, default=None,
+               help='toroidal extent [deg] of the vessel wedge to render, starting at '
+                    '--phi0 (default: a half field period = 360/(2*nfp), e.g. 90° for nfp=2; '
+                    'use 360 for the full torus)')
+p.add_argument('--n_lcfs', type=int, default=4,
+               help='LCFS RZ reference slices over the rendered phi range (default 4; 0 to disable)')
 p.add_argument('--no_skip', action='store_true')
 args = p.parse_args()
 
@@ -49,7 +59,8 @@ outdir = os.path.abspath(args.outdir or os.path.join(REPO_ROOT, 'runs', 'flare_a
 os.makedirs(outdir, exist_ok=True)
 
 sys.path.insert(0, os.path.join(REPO_ROOT, 'src'))
-from preprocessing.flare_model import setup_flare_model, lcfs_geometry, wall_surface_xyz
+from preprocessing.flare_model import (setup_flare_model, lcfs_geometry,
+                                        lcfs_rz_closed, wall_surface_xyz)
 from analysis.strike_points import (compute_strike_points, gather_strike_points,
                                      density_on_grid)
 from plotting.strike_points import plot_strike_points_2d, plot_strike_density_3d
@@ -93,10 +104,33 @@ plot_strike_points_2d(
     strike, density_cells, phi_edges, theta_edges, title=title,
     out_path=os.path.join(outdir, 'strike_points_2d.png'))
 
+# ── 3D render restricted to one stellarator-symmetric wedge of the vessel ────
+# The geometry is periodic, so render just a representative wedge (default a
+# half field period, e.g. 90° for nfp=2) rather than the full 360°.
+if args.phi_min is not None and args.phi_max is not None:
+    phi_lo, phi_hi = args.phi_min, args.phi_max
+else:
+    span = args.wall_phi_span if args.wall_phi_span is not None else 360.0 / (2 * fm.nfp)
+    phi_lo, phi_hi = args.phi0, args.phi0 + span
+print(f'  3D wall render: phi∈[{phi_lo:.1f}, {phi_hi:.1f}] deg  (nfp={fm.nfp})')
+
+wall_3d = wall_surface_xyz(fm.vessel_file, units=fm.vessel_units,
+                           n_phi=args.wall_nphi, n_theta=args.wall_ntheta,
+                           phi_start_deg=phi_lo, phi_end_deg=phi_hi)
 # plot_surface facecolors need one value per quad: (nθ-1, nφ-1).  Use the wall
 # theta NODES directly as bin edges (no wrap-around) so the cell count matches.
-density_3d = density_on_grid(all_phi, all_v, phi_edges, wall['theta_deg'])
+density_3d = density_on_grid(all_phi, all_v, wall_3d['phi_deg'], wall_3d['theta_deg'])
+
+# LCFS R-Z reference slices spread across the rendered wedge
+lcfs_slices = []
+if args.n_lcfs > 0:
+    for phi_deg in np.linspace(phi_lo, phi_hi, args.n_lcfs):
+        rz = lcfs_rz_closed(fm.surf, float(phi_deg))
+        if rz is not None:
+            lcfs_slices.append((float(phi_deg), rz[0], rz[1]))
+
 plot_strike_density_3d(
-    wall, density_3d, title=title,
-    out_path=os.path.join(outdir, 'strike_point_density_3d.png'))
+    wall_3d, density_3d, title=title, lcfs_slices=lcfs_slices,
+    out_path=os.path.join(outdir, 'strike_point_density_3d.png'),
+    views=[(25, -60), (25, 30), (25, 120), (25, 210), (75, -60), (-25, -60)])
 print('Done.')

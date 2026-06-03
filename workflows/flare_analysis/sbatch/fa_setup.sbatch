@@ -2,7 +2,7 @@
 # ══════════════════════════════════════════════════════════════════════════════
 # fa_setup — generate the shared mgrid (+ vessel file) for a flare_analysis run.
 # All analysis jobs depend on this so they reuse one cached mgrid.
-# Submit via flare_analysis.sh (sets FA_* and --output dynamically).
+# Submit via flare_analysis.sh (sets env vars and --output dynamically).
 # ══════════════════════════════════════════════════════════════════════════════
 #SBATCH --job-name=fa_setup
 #SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/flare_analysis/fa_%j/slurm_setup_%j.out
@@ -17,10 +17,10 @@
 
 USER_DATA="/data/common/raffael.wendlinger"
 ENV_PATH="${USER_DATA}/envs/simflare"
-JSON_PATH="${FA_JSON:?FA_JSON must be set}"
-VESSEL="${FA_VESSEL:-extended}"
-NR="${FA_NR:-128}"; NZ="${FA_NZ:-128}"; NPHI="${FA_NPHI:-64}"
-MGRID_DIR="${FA_MGRID_DIR:?FA_MGRID_DIR must be set}"
+JSON_PATH="${JSON:?JSON must be set}"
+VESSEL="${VESSEL:-extended}"
+NR="${NR:-128}"; NZ="${NZ:-128}"; NPHI="${NPHI:-64}"
+MGRID_DIR="${MGRID_DIR:?MGRID_DIR must be set}"
 
 source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
 conda activate "${ENV_PATH}"

@@ -32,13 +32,18 @@
 # ══════════════════════════════════════════════════════════════════════════════
 # USER CONFIGURATION
 # ══════════════════════════════════════════════════════════════════════════════
-EMC3_JSON="/data/common/raffael.wendlinger/data/star_flake/star_flake.json"
+#EMC3_JSON="/data/common/raffael.wendlinger/data/star_flake/star_flake.json"
 #EMC3_JSON="/data/common/raffael.wendlinger/data/jellyfish/singular.json"
-#EMC3_JSON="/data/common/raffael.wendlinger/data/orginal_designs/designA_after_scaled.json"
+EMC3_JSON="/data/common/raffael.wendlinger/data/orginal_designA_scaled/designA_after_scaled.json"
 
 EMC3_VESSEL="/data/common/raffael.wendlinger/data/boundries/extended_vessel.kisslinger"
 
-# Run directory — set automatically from JSON filename if left empty
+# Optional human-readable label for the config part of the run dir. Leave empty to
+# derive it from the JSON filename. The vessel name is always appended after it, so
+# the run dir is "<config>_<vessel>" (e.g. original_designA_scaled_extended).
+EMC3_CONFIG_TAG="original_designA_scaled"
+
+# Run directory — set automatically from config tag + vessel if left empty
 EMC3_RUN_DIR=""
 
 # Number of phi slices for the 3×3 Lc / mesh plots
@@ -58,10 +63,18 @@ EMC3_HF_DOWNSAMPLE=5
 # Resolve repo root (works whether sourced via bash or sbatch)
 REPO_ROOT="/data/common/raffael.wendlinger/simflare"
 
-# Derive run dir from JSON basename if not set
+# Derive run dir from config tag + vessel basename if not set, so the same config run
+# against different vessels lands in distinct "<config>_<vessel>" folders.
 if [ -z "${EMC3_RUN_DIR}" ]; then
-    _base=$(basename "${EMC3_JSON}" .json)
-    EMC3_RUN_DIR="runs/emc3_lite/${_base}"
+    if [ -n "${EMC3_CONFIG_TAG}" ]; then
+        _base="${EMC3_CONFIG_TAG}"              # explicit readable label
+    else
+        _base=$(basename "${EMC3_JSON}" .json)  # fall back to JSON filename
+    fi
+    _vessel=$(basename "${EMC3_VESSEL}")
+    _vessel="${_vessel%.*}"                     # strip extension (.kisslinger, …)
+    _vessel="${_vessel%_vessel}"                # drop redundant trailing "_vessel"
+    EMC3_RUN_DIR="runs/emc3_lite/${_base}_${_vessel}"
 fi
 
 # Per-run log directory (logs stay with the run, not in a global pile)
@@ -105,6 +118,7 @@ echo "1) compute   : ${COMPUTE_JID}"
 # ── job 2: Lc 3×3 plot ────────────────────────────────────────────────────────
 LC_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
+    --kill-on-invalid-dep=yes \
     --job-name=emc3_lc3x3 \
     --output=${RUN_LOG_DIR}/02_lc3x3_%j.out \
     --error=${RUN_LOG_DIR}/02_lc3x3_%j.err \
@@ -127,6 +141,7 @@ echo "2) Lc 3×3    : ${LC_JID}  (afterok:${COMPUTE_JID})"
 # ── job 3: heat-flux single plot ──────────────────────────────────────────────
 HF_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
+    --kill-on-invalid-dep=yes \
     --job-name=emc3_hf \
     --output=${RUN_LOG_DIR}/03_heatflux_%j.out \
     --error=${RUN_LOG_DIR}/03_heatflux_%j.err \
@@ -148,6 +163,7 @@ echo "3) heat-flux : ${HF_JID}  (afterok:${COMPUTE_JID})"
 # ── job 4: mesh 3×3 plot ──────────────────────────────────────────────────────
 MESH_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
+    --kill-on-invalid-dep=yes \
     --job-name=emc3_mesh3x3 \
     --output=${RUN_LOG_DIR}/04_mesh3x3_%j.out \
     --error=${RUN_LOG_DIR}/04_mesh3x3_%j.err \
