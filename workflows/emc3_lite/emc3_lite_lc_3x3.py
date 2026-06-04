@@ -56,7 +56,7 @@ parser.add_argument('--lc-max', type=float, default=None,
 parser.add_argument('--no-run', action='store_true',
                     help='Skip EMC3-Lite; reuse existing lc_*.txt files in OUTPUT/')
 parser.add_argument('--fl-max', type=float, default=500)
-parser.add_argument('--lc-max-cm', type=float, default=1e5)
+parser.add_argument('--lc-max-cm', type=float, default=5e3)
 args = parser.parse_args()
 
 RUN_DIR     = os.path.abspath(args.run_dir)
@@ -65,7 +65,8 @@ VESSEL_FILE = os.path.join(RUN_DIR, 'WALL_DIV', 'vessel.kisslinger')
 
 # ── import shared helpers ──────────────────────────────────────────────────────
 sys.path.insert(0, SCRIPT_DIR)
-from emc3_lite_plot_lc import read_lc_txt, read_vessel_phi
+from emc3_lite_plot_lc import read_lc_txt
+from preprocessing.kisslinger import vessel_contour_at_phi
 
 # ── read field period from start_input.ctr ────────────────────────────────────
 phi_max_deg = 90.0   # default: nfp=2 half-period
@@ -203,7 +204,7 @@ n_rows = max(1, int(np.ceil(n_phi / n_cols)))
 
 # Panel geometry from vessel bounding box
 try:
-    vR0, vZ0, _ = read_vessel_phi(VESSEL_FILE, 0.0)
+    vR0, vZ0, _ = vessel_contour_at_phi(VESSEL_FILE, 0.0)
     pad_r = 0.03 * (vR0.max() - vR0.min())
     pad_z = 0.03 * (vZ0.max() - vZ0.min())
     xlim  = (vR0.min() - pad_r, vR0.max() + pad_r)
@@ -233,7 +234,7 @@ for i, d in enumerate(datasets):
 
     # ── vessel ────────────────────────────────────────────────────────────────
     try:
-        vR, vZ, _ = read_vessel_phi(VESSEL_FILE, phi)
+        vR, vZ, _ = vessel_contour_at_phi(VESSEL_FILE, phi)
         if vR is not None:
             ax.plot(np.append(vR, vR[0]), np.append(vZ, vZ[0]), 'k-', lw=0.8)
     except Exception:

@@ -14,10 +14,87 @@ which adds one extra point. Set close_polygon=True for heat_flux workflows.
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# readers — load a Kisslinger wall and slice it at an arbitrary toroidal angle
+# ──────────────────────────────────────────────────────────────────────────────
+@lru_cache(maxsize=None)
+def load_kisslinger(path: str | Path, units: str = 'cm'):
+    """Load a Kisslinger wall file as a ``moose`` ``Torosurf`` (the repo's
+    canonical reader).  ``units`` is the file's units ('cm' for Kisslinger);
+    coordinates are returned in metres by the slice helpers when ``units='m'``.
+
+    Cached by ``(path, units)`` so repeated per-φ slicing of the same wall reloads
+    nothing.  ``moose`` is imported lazily so that callers which only write
+    Kisslinger files (or never touch the wall) don't pay the import cost.
+    """
+    from moose.geometry.surfaces.torosurf import Torosurf
+    return Torosurf.loadtxt(str(path), units=units)
+
+
+def vessel_contour_at_phi(path: str | Path, phi_deg: float,
+                          file_units: str = 'cm'):
+    """Convenience wall reader for plotting: return ``(R[m], Z[m], phi_deg)``.
+
+    Loads (cached) the Kisslinger file at *path* and slices it at *phi_deg* via
+    :func:`rzslice_symmetric`, so any toroidal angle works — including φ beyond a
+    half-period file's stored range (reconstructed by stellarator symmetry) and
+    full-period asymmetric walls (reproduced as stored).  Returns ``(None, None,
+    None)`` on read failure to match the previous plotting-side behaviour.
+    """
+    try:
+        vessel = load_kisslinger(str(path), file_units)
+        nodes  = rzslice_symmetric(vessel, float(phi_deg), units='m')
+        return nodes[:, 0], nodes[:, 1], float(phi_deg)
+    except Exception as exc:
+        print(f'  WARNING: vessel read failed ({exc})')
+        return None, None, None
+
+
+def rzslice_symmetric(vessel, phi_deg: float, units: str = 'm') -> np.ndarray:
+    """Return an ``(N, 2)`` R-Z wall contour at *any* toroidal angle.
+
+    ``Torosurf.rzslice`` only covers the stored planes.  This extends coverage to
+    0–360° while respecting the vessel's actual toroidal description, auto-detected
+    from the stored φ span versus the field period (``360/symmetry``):
+
+    * **Half field period stored** (span ≈ period/2, e.g. a stellarator-symmetric
+      wall over 0–90° for nfp=2): the unstored half is the mirror image, so φ past
+      the half period is looked up at ``period - φ`` with Z → −Z.
+    * **Full field period stored** (span ≈ period, e.g. files from
+      ``sdf_to_kisslinger``): a plain periodic lookup ``φ mod period`` is used with
+      **no** reflection, so a wall that is *asymmetric within the field period* is
+      reproduced exactly — no information is assumed away.
+
+    Existing stellarator-symmetric walls behave exactly as before; only full-period
+    (possibly asymmetric) walls gain correct handling.
+    """
+    p0, p1 = float(vessel.phi[0]), float(vessel.phi[-1])
+    lo, hi = min(p0, p1), max(p0, p1)
+    span = hi - lo
+    nsym = int(getattr(vessel, 'symmetry', 0) or 0)
+    period = 360.0 / nsym if nsym > 0 else 2.0 * span
+
+    flip = False
+    if period > 0 and span < 0.75 * period:    # half period stored → mirror the rest
+        half = period / 2.0
+        f = (phi_deg - lo) % period
+        if f > half + 1e-9:
+            f, flip = period - f, True
+    else:                                      # full period stored → periodic, no flip
+        f = (phi_deg - lo) % period if period > 0 else (phi_deg - lo)
+
+    f = min(f, span)                           # guard tiny overshoot past stored range
+    nodes = vessel.rzslice(lo + f, units=units).nodes.copy()
+    if flip:
+        nodes[:, 1] = -nodes[:, 1]
+    return nodes
 
 
 def sdf_to_kisslinger(

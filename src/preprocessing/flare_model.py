@@ -33,6 +33,9 @@ import numpy as np
 from .simsopt_io import load_design, extract_lcfs_highres, DesignData
 from .vessel import vessel_kisslinger_from_json
 from .mgrid import generate_mgrid
+# rzslice_symmetric lives in kisslinger.py (canonical wall reader/slicer); re-exported
+# here for the flare_analysis / firefly_analysis / plotting callers that import it.
+from .kisslinger import rzslice_symmetric  # noqa: F401
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -93,32 +96,6 @@ def mgrid_bounds_from_vessel(
     dr = margin * (Rhi - Rlo)
     dz = margin * (Zhi - Zlo)
     return Rlo - dr, Rhi + dr, Zlo - dz, Zhi + dz
-
-
-def rzslice_symmetric(vessel, phi_deg: float, units: str = 'm') -> np.ndarray:
-    """Return an ``(N, 2)`` R-Z wall contour at *any* toroidal angle.
-
-    `Torosurf.rzslice` only covers the stored slices (here a half field period,
-    0–90°).  This folds an arbitrary cylindrical phi into that range using field
-    periodicity (``period = 360/symmetry``) and stellarator symmetry (reflect
-    Z → −Z in the upper half-period), so wall contours are defined over 0–360°.
-    """
-    p0, p1 = float(vessel.phi[0]), float(vessel.phi[-1])
-    lo, hi = min(p0, p1), max(p0, p1)
-    span = hi - lo
-    nsym = int(getattr(vessel, 'symmetry', 0) or 0)
-    period = 360.0 / nsym if nsym > 0 else 2.0 * span
-    half = period / 2.0
-
-    f = (phi_deg - lo) % period
-    flip = f > half + 1e-9
-    if flip:
-        f = period - f
-    f = min(f, span)                       # guard tiny overshoot past stored range
-    nodes = vessel.rzslice(lo + f, units=units).nodes.copy()
-    if flip:
-        nodes[:, 1] = -nodes[:, 1]
-    return nodes
 
 
 # ──────────────────────────────────────────────────────────────────────────────

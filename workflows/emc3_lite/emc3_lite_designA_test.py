@@ -48,7 +48,9 @@ parser = argparse.ArgumentParser(description=__doc__,
 parser.add_argument('--json', default=None, metavar='FILE',
                     help='simsopt archive JSON (default: designA_after_scaled.json)')
 parser.add_argument('--vessel', default=None, metavar='FILE',
-                    help='Vessel Kisslinger file (default: extended_vessel.kisslinger)')
+                    help="Vessel Kisslinger file, or the literal 'json' to extract "
+                         "the wall from the design's own vessel SDF "
+                         '(default: extended_vessel.kisslinger)')
 parser.add_argument('--run-dir', default=None, metavar='DIR',
                     help='Run directory (default: runs/emc3_lite/<config>_<vessel>)')
 parser.add_argument('--no-run', action='store_true',
@@ -69,10 +71,18 @@ args = parser.parse_args()
 _default_json    = os.path.join(DATA_DIR, 'orginal_designs', 'designA_after_scaled.json')
 _default_vessel  = os.path.join(DATA_DIR, 'boundries', 'extended_vessel.kisslinger')
 JSON_PATH        = os.path.abspath(args.json)   if args.json   else _default_json
-VESSEL_FILE      = os.path.abspath(args.vessel) if args.vessel else _default_vessel
+
+# Vessel: the literal 'json' extracts the wall from the design's own vessel SDF
+# (generated after the design is loaded, below); otherwise it is a Kisslinger path.
+VESSEL_FROM_JSON = (args.vessel == 'json')
+if VESSEL_FROM_JSON:
+    VESSEL_FILE  = None            # filled in after the design is loaded
+    _vessel_name = 'json'
+else:
+    VESSEL_FILE  = os.path.abspath(args.vessel) if args.vessel else _default_vessel
+    _vessel_name = os.path.splitext(os.path.basename(VESSEL_FILE))[0]
+    _vessel_name = _vessel_name[:-len('_vessel')] if _vessel_name.endswith('_vessel') else _vessel_name
 _config_name     = os.path.splitext(os.path.basename(JSON_PATH))[0]
-_vessel_name     = os.path.splitext(os.path.basename(VESSEL_FILE))[0]
-_vessel_name     = _vessel_name[:-len('_vessel')] if _vessel_name.endswith('_vessel') else _vessel_name
 RUN_DIR          = (os.path.abspath(args.run_dir) if args.run_dir
                     else os.path.join(REPO_ROOT, 'runs', 'emc3_lite',
                                       f'{_config_name}_{_vessel_name}'))
@@ -253,6 +263,13 @@ with open(field_list, 'w') as f:
 for d in ['WALL_DIV', 'IN_FILES', 'OUTPUT']:
     os.makedirs(os.path.join(RUN_DIR, d), exist_ok=True)
 
+# Extract the wall from the design's own vessel SDF when --vessel json was given.
+if VESSEL_FROM_JSON:
+    from preprocessing.vessel import vessel_kisslinger_from_json
+    VESSEL_FILE = os.path.join(RUN_DIR, 'vessel_from_json.kisslinger')
+    print('Vessel: extracting from design SDF → vessel_from_json.kisslinger')
+    vessel_kisslinger_from_json(design.raw, VESSEL_FILE)
+
 shutil.copy(VESSEL_FILE, os.path.join(RUN_DIR, 'WALL_DIV', 'vessel.kisslinger'))
 print(f'Vessel: {os.path.basename(VESSEL_FILE)} → WALL_DIV/vessel.kisslinger')
 
@@ -334,6 +351,15 @@ RETRY_MATRIX = [
     # escalate to NR_RF+2
     (201, 0.85, 2),
     (201, 0.65, 2),
+    # tight band — for configs whose vacuum LCFS is much smaller than the simsopt
+    # target (e.g. designA_after_scaled, where the closed-flux region is ~2.6 cm vs
+    # an 8.27 cm target). Packs all surfaces inside the real closed region so the
+    # finder doesn't scan annuli that fall in the open/stochastic SOL.
+    (201, 0.40, 0),
+    (201, 0.30, 0),
+    (201, 0.20, 0),
+    (201, 0.25, 1),
+    (201, 0.20, 1),
 ]
 
 print(f'\nLCFS (simsopt target) at phi=0: R=[{R_lcfs_min:.2f}, {R_lcfs_max:.2f}] cm  '

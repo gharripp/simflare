@@ -43,6 +43,40 @@ def load_design(path: str | Path) -> DesignData:
     return DesignData(bs=bs, surf=surf, nfp=nfp, vessel_sdf=sdf, xpoints=xpoints, raw=data)
 
 
+def magnetic_axis_xyz(data: list) -> np.ndarray | None:
+    """Return the magnetic-axis (N, 3) XYZ [m] points from loaded simsopt data.
+
+    Handles both archive layouts:
+      - nested (designA): axis curves are a list at ``data[2]`` (CurveRZFourier);
+        the first one is used.
+      - flat (star_flake): the axis is the first top-level Curve after the
+        BoozerSurface (e.g. CurveXYZFourierSymmetries).
+    A curve may expose its geometry directly (``.gamma()``) or via a wrapped
+    ``.curve`` (e.g. PeriodicFieldLine). Returns None if no axis is found.
+    """
+    def _gamma(obj):
+        if hasattr(obj, "gamma"):
+            return obj.gamma()
+        if hasattr(obj, "curve") and hasattr(obj.curve, "gamma"):
+            return obj.curve.gamma()
+        return None
+
+    # Nested layout: dedicated axis list at index 2.
+    if isinstance(data[0], (list, tuple)):
+        if len(data) > 2 and isinstance(data[2], (list, tuple)) and data[2]:
+            g = _gamma(data[2][0])
+            if g is not None:
+                return g
+        return None
+
+    # Flat layout: first curve-like object after the BoozerSurface at data[0].
+    for obj in data[1:]:
+        g = _gamma(obj)
+        if g is not None:
+            return g
+    return None
+
+
 def count_coils(bs) -> int:
     """Recursively count coils in a BiotSavart field."""
     if hasattr(bs, 'coils'):

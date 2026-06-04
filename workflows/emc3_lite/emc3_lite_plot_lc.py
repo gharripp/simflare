@@ -24,6 +24,8 @@ import sys
 import matplotlib.pyplot as plt
 import numpy as np
 
+from preprocessing.kisslinger import vessel_contour_at_phi
+
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT  = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 parser = argparse.ArgumentParser(description=__doc__,
@@ -72,31 +74,6 @@ def read_lc_txt(path):
     LC = np.array([float(t) for t in tokens[2*n_nodes:2*n_nodes+n_cells]]).reshape(NPOL, NRAD-1) * CM2M
 
     return RR, ZZ, LC, phi_deg
-
-
-def read_vessel_phi(path, target_phi_deg):
-    """Return (R, Z) vessel contour in metres for the nearest phi plane."""
-    try:
-        with open(path) as fh:
-            lines_v = fh.readlines()
-        hdr  = lines_v[1].split()
-        ntol = int(hdr[0]); npol = int(hdr[1])
-        idx  = 2
-        best_phi, best_R, best_Z = None, None, None
-        for _ in range(ntol):
-            phi = float(lines_v[idx]); idx += 1
-            Rs, Zs = [], []
-            for _ in range(npol):
-                v = lines_v[idx].split(); idx += 1
-                Rs.append(float(v[0])); Zs.append(float(v[1]))
-            if best_phi is None or abs(phi - target_phi_deg) < abs(best_phi - target_phi_deg):
-                best_phi = phi
-                best_R   = np.array(Rs) * 0.01   # cm → m
-                best_Z   = np.array(Zs) * 0.01
-        return best_R, best_Z, best_phi
-    except Exception as exc:
-        print(f'  WARNING: vessel read failed ({exc})')
-        return None, None, None
 
 
 def plot_lc_slice(ax, RR, ZZ, LC, phi_deg, lc_max=None,
@@ -158,7 +135,7 @@ if __name__ == '__main__':
 
     vessel_R, vessel_Z, vessel_phi = None, None, None
     if os.path.exists(VESSEL_FILE):
-        vessel_R, vessel_Z, vessel_phi = read_vessel_phi(VESSEL_FILE, phi_deg)
+        vessel_R, vessel_Z, vessel_phi = vessel_contour_at_phi(VESSEL_FILE, phi_deg)
         if vessel_R is not None:
             print(f'  Vessel at phi={vessel_phi:.1f}° ({len(vessel_R)} points) — coordinates in m')
 

@@ -1,95 +1,102 @@
 #!/bin/bash
 # ══════════════════════════════════════════════════════════════════════════════
-# emc3_lite.sh — single entry-point for the full EMC3-Lite pipeline + plots.
+# emc3_lite.sh — submit the full EMC3-Lite pipeline + plots for one design.
 #
-# Runs four SLURM jobs end-to-end:
+# Pipeline (all into ONE run dir, derived from the JSON folder + vessel):
 #   1. compute   — field-file generation + basemesh + 3D mesh + Lc + heat-flux
 #   2. lc 3×3    — connection-length grid plot (9 phi slices)
-#   3. heat-flux — 2-D map + toroidal/poloidal profile
+#   3. heatflux  — 2-D map + toroidal/poloidal profile
 #   4. mesh 3×3  — flux-tube mesh visualisation (9 phi slices)
 #
-# Jobs 2-4 are chained on `--dependency=afterok:<compute>` so they only run
-# if the compute step completed without internal errors (the test script
-# checks that GRID_3D.txt, PLATES_MAG, Reference_Mesh and LC.txt all exist
-# before returning 0).
+# Jobs 2-4 are chained on `--dependency=afterok:<compute>` (+ --kill-on-invalid-dep
+# so they are cancelled, not parked, if compute fails).
 #
-# Usage (from the repo root on the login node):
+# Usage (from repo root) — JSON is REQUIRED, no default:
+#   JSON=/data/common/raffael.wendlinger/data/orginal_designA_scaled/designA_after_scaled.json \
+#       bash workflows/emc3_lite/emc3_lite.sh
 #
-#   bash   workflows/emc3_lite/emc3_lite.sh        # direct submit
-#   sbatch workflows/emc3_lite/emc3_lite.sh        # tiny launcher job
+# Common overrides:
+#   VESSEL=origami        # boundary stem → data/boundries/<VESSEL>_vessel.kisslinger
+#                         # (default: extended); may also be an explicit .kisslinger path
+#   NR=128 NZ=128 NF=64   # field-grid resolution (finer = resolves thin flux regions)
+#   NR_RF=3               # number of basemesh flux surfaces
+#   NPHI=9                # phi slices in the 3×3 Lc / mesh plots
+#   HF_DOWNSAMPLE=5       # heat-flux 2-D downsampling factor
+#   STEPS="lc mesh"       # subset of the plot steps (default: lc heatflux mesh)
 #
-# Edit the USER CONFIGURATION block below, then run.
+# The run dir is runs/emc3_lite/<json_folder>_<vessel>, e.g. for the JSON above with
+# VESSEL=extended → runs/emc3_lite/orginal_designA_scaled_extended.
 # ══════════════════════════════════════════════════════════════════════════════
 
-#SBATCH --job-name=emc3_launch
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/emc3_lite/_launch/emc3_launch_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/runs/emc3_lite/_launch/emc3_launch_%j.err
-#SBATCH --chdir=/data/common/raffael.wendlinger/simflare
-#SBATCH --partition=compute
-#SBATCH --ntasks=1
-#SBATCH --time=00:05:00
+set -euo pipefail
+cd /data/common/raffael.wendlinger/simflare
 
-# ══════════════════════════════════════════════════════════════════════════════
-# USER CONFIGURATION
-# ══════════════════════════════════════════════════════════════════════════════
-#EMC3_JSON="/data/common/raffael.wendlinger/data/star_flake/star_flake.json"
-#EMC3_JSON="/data/common/raffael.wendlinger/data/jellyfish/singular.json"
-EMC3_JSON="/data/common/raffael.wendlinger/data/orginal_designA_scaled/designA_after_scaled.json"
-
-EMC3_VESSEL="/data/common/raffael.wendlinger/data/boundries/extended_vessel.kisslinger"
-
-# Optional human-readable label for the config part of the run dir. Leave empty to
-# derive it from the JSON filename. The vessel name is always appended after it, so
-# the run dir is "<config>_<vessel>" (e.g. original_designA_scaled_extended).
-EMC3_CONFIG_TAG="original_designA_scaled"
-
-# Run directory — set automatically from config tag + vessel if left empty
-EMC3_RUN_DIR=""
-
-# Number of phi slices for the 3×3 Lc / mesh plots
-EMC3_N_PHI=9
-
-# Number of flux surfaces in the basemesh (NR_RF).  Higher = more robust wall
-# extrapolation, fewer "X-like cross-section" failures, more compute.
-#   2 → minimum, works for tight near-circular configs (e.g. designA)
-#   3 → default, works for jellyfish and most other configs
-#   4-5 → for larger / strongly shaped configs
-EMC3_NR_RF=3
-
-# Heat-flux downsampling factor for the 2-D plot (TARGET_PROFILES is ~2 GB)
-EMC3_HF_DOWNSAMPLE=5
-# ══════════════════════════════════════════════════════════════════════════════
-
-# Resolve repo root (works whether sourced via bash or sbatch)
 REPO_ROOT="/data/common/raffael.wendlinger/simflare"
+DATA_DIR="/data/common/raffael.wendlinger/data"
 
-# Derive run dir from config tag + vessel basename if not set, so the same config run
-# against different vessels lands in distinct "<config>_<vessel>" folders.
-if [ -z "${EMC3_RUN_DIR}" ]; then
-    if [ -n "${EMC3_CONFIG_TAG}" ]; then
-        _base="${EMC3_CONFIG_TAG}"              # explicit readable label
-    else
-        _base=$(basename "${EMC3_JSON}" .json)  # fall back to JSON filename
-    fi
-    _vessel=$(basename "${EMC3_VESSEL}")
-    _vessel="${_vessel%.*}"                     # strip extension (.kisslinger, …)
-    _vessel="${_vessel%_vessel}"                # drop redundant trailing "_vessel"
-    EMC3_RUN_DIR="runs/emc3_lite/${_base}_${_vessel}"
+# ── required input ──────────────────────────────────────────────────────────────
+if [[ -z "${JSON:-}" ]]; then
+    echo "ERROR: JSON must be set (path to the design JSON)." >&2
+    echo "  e.g. JSON=${DATA_DIR}/orginal_designA_scaled/designA_after_scaled.json bash $0" >&2
+    exit 1
+fi
+if [[ ! -f "${JSON}" ]]; then
+    echo "ERROR: JSON not found: ${JSON}" >&2
+    exit 1
 fi
 
-# Per-run log directory (logs stay with the run, not in a global pile)
-RUN_LOG_DIR="${REPO_ROOT}/${EMC3_RUN_DIR}/logs"
+# ── vessel: 'json' (extract from the design SDF, default), a boundary stem
+#    (data/boundries/<stem>_vessel.kisslinger), or an explicit .kisslinger path ───
+VESSEL="${VESSEL:-json}"
+if [[ "${VESSEL}" == "json" ]]; then
+    VESSEL_ARG="json"                     # the driver extracts it from the design SDF
+    VESSEL_TAG=""                         # default vessel → no suffix (flare convention)
+    VESSEL_DESC="json (extracted from design SDF)"
+elif [[ -f "${VESSEL}" ]]; then
+    VESSEL_ARG="${VESSEL}"
+    _vt="$(basename "${VESSEL%.*}")"      # strip dir + extension
+    VESSEL_TAG="_${_vt%_vessel}"          # drop a redundant trailing _vessel
+    VESSEL_DESC="${VESSEL_ARG}"
+else
+    VESSEL_ARG="${DATA_DIR}/boundries/${VESSEL}_vessel.kisslinger"
+    VESSEL_TAG="_${VESSEL}"
+    VESSEL_DESC="${VESSEL_ARG}"
+    if [[ ! -f "${VESSEL_ARG}" ]]; then
+        echo "ERROR: vessel file not found: ${VESSEL_ARG}" >&2
+        echo "  (set VESSEL to 'json', a boundary stem under ${DATA_DIR}/boundries/, or a .kisslinger path)" >&2
+        exit 1
+    fi
+fi
+
+# ── overridable parameters (flare-style env vars with defaults) ──────────────────
+NR="${NR:-128}"                 # radial field-grid points
+NZ="${NZ:-128}"                 # vertical field-grid points
+NF="${NF:-64}"                  # toroidal planes per field period
+NR_RF="${NR_RF:-3}"             # basemesh flux surfaces
+NPHI="${NPHI:-9}"               # phi slices for the 3×3 Lc / mesh plots
+HF_DOWNSAMPLE="${HF_DOWNSAMPLE:-5}"
+STEPS="${STEPS:-lc heatflux mesh}"
+
+# ── run dir: config tag auto-derived from the JSON's parent folder + vessel ──────
+CONFIG_TAG="$(basename "$(dirname "${JSON}")")"
+EMC3_RUN_DIR="runs/emc3_lite/${CONFIG_TAG}${VESSEL_TAG}"
+RUN_DIR="${REPO_ROOT}/${EMC3_RUN_DIR}"
+RUN_LOG_DIR="${RUN_DIR}/logs"
 mkdir -p "${RUN_LOG_DIR}"
+
+# keep a copy of the design JSON at the run-folder root (provenance)
+cp -f "${JSON}" "${RUN_DIR}/$(basename "${JSON}")"
 
 echo "═══════════════════════════════════════════════════════════════"
 echo " EMC3-Lite full-pipeline launcher"
 echo "═══════════════════════════════════════════════════════════════"
 echo " Date    : $(date)"
-echo " JSON    : ${EMC3_JSON}"
-echo " Vessel  : ${EMC3_VESSEL}"
+echo " JSON    : ${JSON}"
+echo " Config  : ${CONFIG_TAG}"
+echo " Vessel  : ${VESSEL_DESC}"
 echo " Run dir : ${EMC3_RUN_DIR}"
-echo " Logs    : ${RUN_LOG_DIR}"
-echo " N phi   : ${EMC3_N_PHI}"
+echo " Field   : NR=${NR} NZ=${NZ} NF=${NF}  NR_RF=${NR_RF}"
+echo " Plots   : NPHI=${NPHI}  steps='${STEPS}'"
 echo "═══════════════════════════════════════════════════════════════"
 echo ""
 
@@ -107,15 +114,19 @@ source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
 conda activate /data/common/raffael.wendlinger/envs/emsimflare
 export PYTHONUNBUFFERED=1
 python workflows/emc3_lite/emc3_lite_designA_test.py \
-    --json             '${EMC3_JSON}' \
-    --vessel           '${EMC3_VESSEL}' \
+    --json             '${JSON}' \
+    --vessel           '${VESSEL_ARG}' \
     --run-dir          '${EMC3_RUN_DIR}' \
-    --n-flux-surfaces  ${EMC3_NR_RF}
+    --n-flux-surfaces  ${NR_RF} \
+    --nr               ${NR} \
+    --nz               ${NZ} \
+    --nf               ${NF}
 ")
 [ -z "${COMPUTE_JID}" ] && { echo "ERROR: compute submit failed"; exit 1; }
 echo "1) compute   : ${COMPUTE_JID}"
 
 # ── job 2: Lc 3×3 plot ────────────────────────────────────────────────────────
+if [[ " ${STEPS} " == *" lc "* ]]; then
 LC_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
     --kill-on-invalid-dep=yes \
@@ -131,14 +142,16 @@ source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
 conda activate /data/common/raffael.wendlinger/envs/emsimflare
 export PYTHONUNBUFFERED=1
 python workflows/emc3_lite/emc3_lite_lc_3x3.py \
-    --json    '${EMC3_JSON}' \
+    --json    '${JSON}' \
     --run-dir '${EMC3_RUN_DIR}' \
-    --n-phi   ${EMC3_N_PHI}
+    --n-phi   ${NPHI}
 ")
 [ -z "${LC_JID}" ] && { echo "ERROR: Lc 3×3 submit failed"; exit 1; }
 echo "2) Lc 3×3    : ${LC_JID}  (afterok:${COMPUTE_JID})"
+fi
 
 # ── job 3: heat-flux single plot ──────────────────────────────────────────────
+if [[ " ${STEPS} " == *" heatflux "* ]]; then
 HF_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
     --kill-on-invalid-dep=yes \
@@ -155,12 +168,14 @@ conda activate /data/common/raffael.wendlinger/envs/emsimflare
 export PYTHONUNBUFFERED=1
 python workflows/emc3_lite/emc3_lite_plot_heatflux.py \
     --run-dir   '${EMC3_RUN_DIR}' \
-    --downsample ${EMC3_HF_DOWNSAMPLE}
+    --downsample ${HF_DOWNSAMPLE}
 ")
 [ -z "${HF_JID}" ] && { echo "ERROR: heat-flux submit failed"; exit 1; }
 echo "3) heat-flux : ${HF_JID}  (afterok:${COMPUTE_JID})"
+fi
 
 # ── job 4: mesh 3×3 plot ──────────────────────────────────────────────────────
+if [[ " ${STEPS} " == *" mesh "* ]]; then
 MESH_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
     --kill-on-invalid-dep=yes \
@@ -176,14 +191,15 @@ source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
 conda activate /data/common/raffael.wendlinger/envs/emsimflare
 export PYTHONUNBUFFERED=1
 python workflows/emc3_lite/emc3_lite_mesh_3x3.py \
-    --json    '${EMC3_JSON}' \
+    --json    '${JSON}' \
     --run-dir '${EMC3_RUN_DIR}' \
-    --n-show  ${EMC3_N_PHI}
+    --n-show  ${NPHI}
 ")
 [ -z "${MESH_JID}" ] && { echo "ERROR: mesh 3×3 submit failed"; exit 1; }
 echo "4) mesh 3×3  : ${MESH_JID}  (afterok:${COMPUTE_JID})"
+fi
 
 echo ""
 echo "Monitor : squeue -u \$USER"
 echo "Logs    : ${RUN_LOG_DIR}/"
-echo "Outputs : ${REPO_ROOT}/${EMC3_RUN_DIR}/OUTPUT/"
+echo "Outputs : ${RUN_DIR}/OUTPUT/"

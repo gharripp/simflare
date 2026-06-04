@@ -56,9 +56,8 @@ if not os.path.exists(GRID_FILE):
     sys.exit(f'ERROR: GRID_3D.txt not found at {GRID_FILE}\n'
              f'Run the EMC3-Lite pipeline first.')
 
-# ── helpers (import vessel reader from emc3_lite_plot_lc) ──────────────────────
-sys.path.insert(0, SCRIPT_DIR)
-from emc3_lite_plot_lc import read_vessel_phi
+# ── helpers ────────────────────────────────────────────────────────────────────
+from preprocessing.kisslinger import vessel_contour_at_phi
 
 
 def read_grid_3d(path):
@@ -100,6 +99,14 @@ def read_grid_3d(path):
                 vals.extend(float(x) for x in fh.readline().split())
             arr_Z = np.array(vals[:N_per_plane])
             Z[K]  = arr_Z.reshape(NPOL, NRAD).T
+
+    # EMC3-Lite marks "non-existing" field lines (those that left the domain or
+    # back-folded radially) by zeroing the node and all radial nodes beyond it
+    # to (0,0) — see mesh_3d.f.  Mask those sentinels to NaN so they are neither
+    # drawn nor connected (otherwise every dead node sprouts a line to R=0).
+    dead = (R == 0.0) & (Z == 0.0)
+    R[dead] = np.nan
+    Z[dead] = np.nan
 
     return R * 0.01, Z * 0.01, phi   # cm → m
 
@@ -156,7 +163,7 @@ vessel_contours = {}   # iphi → (R, Z) or None
 for iphi in iphi_list:
     pd = phi_mesh[iphi]
     try:
-        vR, vZ, _ = read_vessel_phi(VESSEL_FILE, pd)
+        vR, vZ, _ = vessel_contour_at_phi(VESSEL_FILE, pd)
         if vR is not None:
             vessel_contours[iphi] = (vR, vZ)
             all_vR.append(vR); all_vZ.append(vZ)
@@ -170,8 +177,8 @@ if all_vR:
     xlim = (vR_g.min() - pad_r, vR_g.max() + pad_r)
     ylim = (vZ_g.min() - pad_z, vZ_g.max() + pad_z)
 else:
-    xlim = (R_mesh.min(), R_mesh.max())
-    ylim = (Z_mesh.min(), Z_mesh.max())
+    xlim = (np.nanmin(R_mesh), np.nanmax(R_mesh))
+    ylim = (np.nanmin(Z_mesh), np.nanmax(Z_mesh))
 
 # ── figure layout (mirrors FLARE mmesh 3×3) ───────────────────────────────────
 R_span = xlim[1] - xlim[0]
