@@ -17,7 +17,7 @@ Pipeline
 Usage
 -----
   # activate emsimflare env first!
-  python workflows/emc3_eirene/setup.py \\
+  bash workflows/emc3_eirene/sbatch/emc3_setup.sh \\
       --json /data/common/raffael.wendlinger/data/star_flake/design.json \\
       [--vessel /data/common/raffael.wendlinger/data/boundries/extended_vessel.kisslinger] \\
       [--np 180] [--nt 36] [--nrad 8] [--delta-r 0.005] \\
@@ -54,7 +54,7 @@ CONDA_SH    = '/data/common/software/install/miniconda3/etc/profile.d/conda.sh'
 parser = argparse.ArgumentParser(
     description=__doc__,
     formatter_class=argparse.RawDescriptionHelpFormatter)
-parser.add_argument('--design-json', required=True, metavar='FILE', dest='json',
+parser.add_argument('--json', required=True, metavar='FILE',
                     help='simsopt archive JSON (design_opt_final.json)')
 parser.add_argument('--vessel',  default=None, metavar='FILE',
                     help='vessel kisslinger file (omit to use vessel embedded in JSON)')
@@ -99,12 +99,25 @@ parser.add_argument('--contours', choices=['lcfs_nested', 'hint'], default='lcfs
                          '"hint" = HINT-derived surfaces (chaotic configs; see hint_flux). '
                          '(default: lcfs_nested)')
 parser.add_argument('--n-guiding', type=int, default=4, dest='n_guiding',
-                    help='structured: number of guiding contours incl. outer LCFS (default: 4)')
+                    help='structured: number of guiding contours in the SOL (default: 4)')
 parser.add_argument('--nr-layer', type=int, default=6, dest='nr_layer',
                     help='structured: radial cells per layer between guiding contours (default: 6)')
-parser.add_argument('--inner-frac', type=float, default=0.50, dest='inner_frac',
-                    help='structured: innermost boundary as a fraction of the LCFS toward the '
-                         'magnetic axis (default: 0.50)')
+parser.add_argument('--inner-frac', type=float, default=0.98, dest='inner_frac',
+                    help='structured: innermost boundary as a fraction of the simsopt reference '
+                         'surface from its centroid — 0.98 means just inside the reference '
+                         'surface, which approximates the LCFS core boundary (default: 0.98)')
+parser.add_argument('--sol-outer-frac', type=float, default=1.5, dest='sol_outer_frac',
+                    help='structured: outermost guiding contour as a fraction of the simsopt '
+                         'reference surface from its centroid (>1 = outside the reference '
+                         'surface, in the SOL; default: 1.5)')
+parser.add_argument('--lcfs-contour', default=None, metavar='FILE', dest='lcfs_contour',
+                    help='structured: path to an R/Z contour file (two-column text, metres) '
+                         'to use directly as the LCFS inner boundary, bypassing both '
+                         'homothetic scaling and Poincaré tracing.  Intended for Andrew\'s '
+                         'manifold code or a HINT psi_N=1 contour (tier 3 / tier 2).')
+parser.add_argument('--hint-flx', default=None, metavar='FILE', dest='hint_flx',
+                    help='structured + --contours hint: path to the HINT flx_*.nc (norm_s) '
+                         'file; if omitted setup.py searches runs/hint/<config>/flx_*.nc')
 
 # ── EMC3-EIRENE physics parameters ───────────────────────────────────────────
 parser.add_argument('--D-perp',   type=float, default=0.5, dest='D_perp',
@@ -137,7 +150,7 @@ from simsopt.geo                import SurfaceXYZTensorFourier
 
 from preprocessing.guiding_contours import (
     nested_lcfs_contours, write_inner_boundaries, write_guiding_contours,
-    polygon_centroid)
+    polygon_centroid, order_contour)
 from preprocessing.flare_model import lcfs_rz_closed
 
 
@@ -219,22 +232,14 @@ if VESSEL_FILE:
     print(f'\nLoading vessel: {os.path.basename(VESSEL_FILE)} ...')
     vessel = Torosurf.loadtxt(VESSEL_FILE, units='cm')
 else:
-    # No vessel file supplied: generate kisslinger from the JSON SDF.
-    # Same approach as heat_flux.py --vessel json.
-    _SDF_CLASSES = {'PillPipeSDF', 'RennaissanceSDF', 'TorusSDF', 'VariableOrigamiTorusSDF'}
-    _pp = next((obj for item in data
-                for obj in ([item] if not isinstance(item, (list, tuple)) else item)
-                if type(obj).__name__ in _SDF_CLASSES), None)
-    if _pp is None:
-        raise RuntimeError(
-            'No --vessel file given and no vessel SDF found in JSON.\n'
-            'Re-run with: --vessel /path/to/vessel.kisslinger')
-    print(f'\nExtracting vessel from JSON {type(_pp).__name__} ...')
-    import matplotlib, mpl_toolkits  # noqa: ensure mpl is ready for contour extraction
+    # No vessel file supplied: extract from the JSON's embedded vessel SDF.
+    from preprocessing.vessel import vessel_kisslinger_from_json
     VESSEL_FILE = os.path.join(RUN_DIR, 'vessel_from_json.kisslinger')
     if not os.path.exists(VESSEL_FILE):
-        from scripts.heat_flux import _sdf_to_kisslinger  # reuse heat_flux helper if available
-        _sdf_to_kisslinger(_pp, VESSEL_FILE)
+        print(f'\nExtracting vessel from JSON SDF ...')
+        vessel_kisslinger_from_json(data, VESSEL_FILE)
+    else:
+        print(f'\nUsing cached JSON vessel: vessel_from_json.kisslinger')
     vessel = Torosurf.loadtxt(VESSEL_FILE, units='cm')
 
 vc0    = vessel.rzslice(0.0, units='m').nodes
@@ -333,18 +338,71 @@ if STRUCTURED:
     # base_mesh + flux_tubes + n0_domain run, and FLARE writes the EMC3 inputs.
     base_phi = 90.0 / nfp          # mid of the stellarator half-period (FLARE base plane)
     print(f'\nBuilding guiding contours ({args.contours}) at base phi={base_phi:.1f}° ...')
-    if args.contours == 'hint':
-        raise NotImplementedError(
-            'HINT-derived contours (--contours hint) are not wired yet; the HINT driver '
-            '(preprocessing.hint_flux) needs a cluster smoke-test first.  Use '
-            '--contours lcfs_nested for now.')
-
     Rl, Zl  = lcfs_rz_closed(surf, base_phi)
     center  = polygon_centroid(Rl, Zl)
-    inner_fr = [args.inner_frac, args.inner_frac + 0.05]
-    guide_fr = list(np.linspace(args.inner_frac + 0.15, 1.0, args.n_guiding))
-    inner = nested_lcfs_contours(Rl, Zl, inner_fr, center=center, n_resample=args.np_mesh)
-    guide = nested_lcfs_contours(Rl, Zl, guide_fr, center=center, n_resample=args.np_mesh)
+
+    # ── determine the inner boundary (core edge of the SOL mesh) ───────────────
+    # Priority: (1) --lcfs-contour FILE   → use the provided contour directly
+    #           (2) --contours hint        → extract psi_N=1 from HINT flx_*.nc
+    #           (3) default lcfs_nested   → homothetic scaling of the simsopt surface
+    #
+    # With default --inner-frac 0.98 the two inner-boundary curves sit just
+    # inside (0.98×) and at (1.00×) the simsopt reference surface, which serves
+    # as a proxy for the LCFS core boundary.
+    if args.lcfs_contour:
+        # Tier 3: externally supplied contour (Andrew's manifold code, etc.)
+        print(f'  Using supplied LCFS contour: {args.lcfs_contour}')
+        _raw = np.loadtxt(args.lcfs_contour)
+        _R_lcfs_ext, _Z_lcfs_ext = _raw[:, 0], _raw[:, 1]
+        _R_lcfs_ext, _Z_lcfs_ext = order_contour(_R_lcfs_ext, _Z_lcfs_ext,
+                                                  n_resample=args.np_mesh, ordered=True)
+        # inner boundaries: two tight copies of the supplied LCFS
+        inner = [
+            order_contour(_R_lcfs_ext * 0.995, _Z_lcfs_ext * 0.995,
+                          n_resample=args.np_mesh, ordered=True),
+            (_R_lcfs_ext, _Z_lcfs_ext),
+        ]
+    elif args.contours == 'hint':
+        # Tier 2: HINT psi_N=1 contour
+        from preprocessing.hint_flux import hint_lcfs_contour as _hint_lcfs
+        flx_path = args.hint_flx
+        if flx_path is None:
+            import glob
+            _pattern = os.path.join(REPO_ROOT, 'runs', 'hint', config_tag, 'flx_*.nc')
+            _matches = sorted(glob.glob(_pattern))
+            if not _matches:
+                raise RuntimeError(
+                    f'--contours hint: no HINT flx_*.nc found at {_pattern}\n'
+                    f'Run HINT first or supply --hint-flx path.')
+            flx_path = _matches[-1]
+            print(f'  Auto-found HINT flx file: {os.path.basename(flx_path)}')
+        print(f'  Extracting LCFS from HINT psi_N=1 at phi={base_phi:.1f}° ...')
+        _R_lcfs_ext, _Z_lcfs_ext = _hint_lcfs(flx_path, base_phi,
+                                               n_resample=args.np_mesh)
+        inner = [
+            order_contour(_R_lcfs_ext * 0.995, _Z_lcfs_ext * 0.995,
+                          n_resample=args.np_mesh, ordered=True),
+            (_R_lcfs_ext, _Z_lcfs_ext),
+        ]
+    else:
+        # Tier 1 / default: homothetic scaling of the simsopt reference surface.
+        # inner_frac ≈ 0.98 → just inside the reference surface = approximate LCFS.
+        inner_fr = [args.inner_frac, args.inner_frac + 0.02]
+        inner = nested_lcfs_contours(Rl, Zl, inner_fr, center=center,
+                                     n_resample=args.np_mesh)
+
+    # ── guiding contours: from the reference surface OUTWARD into the SOL ──────
+    # Fractions > 1.0 scale the simsopt reference surface *outward* from its
+    # centroid, giving approximate SOL surfaces.  These are not real flux
+    # surfaces but provide sufficient structure for FLARE's interpolating
+    # base-mesh generator between the LCFS and the vessel wall.
+    guide_fr = list(np.linspace(1.0, args.sol_outer_frac,
+                                args.n_guiding + 1))[1:]
+    guide = nested_lcfs_contours(Rl, Zl, guide_fr, center=center,
+                                 n_resample=args.np_mesh)
+    print(f'  guiding fractions = {[f"{f:.2f}" for f in guide_fr]}  '
+          f'({len(guide_fr)} SOL layers from ×1.0 to ×{args.sol_outer_frac:.2f})')
+
     write_inner_boundaries(GEO_DIR, inner[0], inner[1])
     gc_list  = write_guiding_contours(GEO_DIR, guide)
     n_layers = len(guide)

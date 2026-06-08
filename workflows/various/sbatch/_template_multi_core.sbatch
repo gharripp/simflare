@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=sf_manifolds
-#SBATCH --output=/data/common/georg.harrer/sf_manifolds_%j_%a.out
-#SBATCH --error=/data/common/georg.harrer/sf_manifolds_%j_%a.err
+#SBATCH --output=/data/common/raffael.wendligner/sf_manifolds_%j_%a.out
+#SBATCH --error=/data/common/raffael.wendligner/sf_manifolds_%j_%a.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32

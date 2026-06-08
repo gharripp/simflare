@@ -40,7 +40,7 @@ from typing import Sequence
 import numpy as np
 
 __all__ = ["HINT_BIN_DIR", "hint_input_namelist", "hint_flux_surfaces",
-           "hint_vessel_dat"]
+           "hint_vessel_dat", "hint_lcfs_contour"]
 
 # HINT executables (built by `bash ext/hint/build.sh`; rpath baked in).
 HINT_BIN_DIR = "/data/common/raffael.wendlinger/simflare/ext/hint/bin"
@@ -137,6 +137,75 @@ def hint_input_namelist(*, vac_file: str, flx_file: str, limiter_file: str,
         f" vac_file = '{vac_file}',\n flx_file = '{flx_file}',\n"
         f" limiter_file = '{limiter_file}',\n mag_file = '{mag_file}',\n&end\n"
     )
+
+
+def hint_lcfs_contour(flx_nc_path: str, phi_deg: float,
+                      n_resample: int = 256
+                      ) -> tuple[np.ndarray, np.ndarray]:
+    """Extract the LCFS (psi_N = 1) contour at *phi_deg* from a HINT ``flx_*.nc`` file.
+
+    HINT's ``flx_*.nc`` contains ``norm_s`` (normalised toroidal flux, psi_N) on a 3-D
+    Cartesian (R, Z, phi) grid.  The psi_N = 1 level set at the requested phi plane is
+    the free-boundary equilibrium LCFS — a good proxy for the topological LCFS while
+    Andrew's manifold-tracing code is not yet available.
+
+    Returns ``(R_m, Z_m)`` — arclength-resampled, closed contour in **metres** with the
+    first point repeated at the end (``is_closed`` = True for FLARE's ``loadtxt_curve``).
+
+    Parameters
+    ----------
+    flx_nc_path : path to ``flx_<tag>.nc`` from a completed HINT run.
+    phi_deg     : toroidal angle [deg] at which to extract the contour; the nearest
+                  available phi plane in the NetCDF is used.
+    n_resample  : number of arclength-equal points in the returned contour (default 256).
+
+    Raises
+    ------
+    RuntimeError  if no closed psi_N=1 contour is found (equilibrium not converged,
+                  wrong phi, or domain too small).
+    """
+    import netCDF4
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.figure
+
+    with netCDF4.Dataset(flx_nc_path, 'r') as nc:
+        norm_s = np.array(nc['norm_s'][:])           # (ntor, nR, nZ)
+        rminb  = float(nc.rminb)
+        rmaxb  = float(nc.rmaxb)
+        zminb  = float(nc.zminb)
+        zmaxb  = float(nc.zmaxb)
+        ntor, nR, nZ = norm_s.shape
+
+    R_1d = np.linspace(rminb, rmaxb, nR)
+    Z_1d = np.linspace(zminb, zmaxb, nZ)
+
+    # HINT stores one full field period; phi_deg is in [0, 360/nfp).
+    period = 360.0 / max(1, round(360.0 / (phi_deg + 1e-6))) if phi_deg > 0 else 360.0
+    phi_planes = np.linspace(0.0, period, ntor, endpoint=False)
+    phi_idx = int(np.argmin(np.abs(phi_planes - phi_deg)))
+
+    psi_slice = norm_s[phi_idx, :, :]               # (nR, nZ)
+
+    # Extract psi_N=1 contour with matplotlib (no display needed).
+    fig = matplotlib.figure.Figure()
+    ax  = fig.add_subplot(111)
+    cs  = ax.contour(R_1d, Z_1d, psi_slice.T, levels=[1.0])
+    segs = cs.allsegs[0] if cs.allsegs else []
+
+    if not segs:
+        raise RuntimeError(
+            f'hint_lcfs_contour: no psi_N=1 contour found in {flx_nc_path} '
+            f'at phi={phi_deg:.1f}° (phi_idx={phi_idx}).  '
+            'Check that the HINT run converged and that phi_deg is inside the domain.')
+
+    seg = max(segs, key=len)                         # largest contour = LCFS
+    R_raw, Z_raw = seg[:, 0], seg[:, 1]
+
+    # Resample evenly in arclength and close the contour.
+    from .guiding_contours import order_contour
+    R_out, Z_out = order_contour(R_raw, Z_raw, n_resample=n_resample, ordered=True)
+    return R_out, Z_out
 
 
 def hint_flux_surfaces(mgrid_file: str, vessel_file: str, nfp: int,

@@ -83,12 +83,18 @@ def plot_manifold_grid(
     if stepsize_limit is None:
         stepsize_limit = 0.08 * min(xlim[1] - xlim[0], ylim[1] - ylim[0])
 
+    # one distinct colour per manifold branch label, consistent across panels
+    all_labels = sorted({lbl for md in manifolds if md for lbl in md})
+    cmap = plt.get_cmap('tab10' if len(all_labels) <= 10 else 'tab20')
+    label_color = {lbl: cmap(i % cmap.N) for i, lbl in enumerate(all_labels)}
+    legend_rows = int(np.ceil(len(all_labels) / 4)) if all_labels else 0
+
     dR, dZ = xlim[1] - xlim[0], ylim[1] - ylim[0]
     cell_h = 3.0
     cell_w = cell_h * (dR / dZ)
     left_m, right_m = 0.55, 0.15
     top_m = 0.5 if title else 0.15
-    bot_m = 0.5
+    bot_m = 0.5 + 0.26 * legend_rows
     figw = ncols * cell_w + left_m + right_m
     figh = nrows * cell_h + top_m + bot_m
 
@@ -105,9 +111,8 @@ def plot_manifold_grid(
         for label, leg in (manifolds[idx] or {}).items():
             if leg is None or len(leg) == 0:
                 continue
-            color = 'r' if label.endswith('unstable') else 'b'
             seg = _clean_bigsteps(leg, stepsize_limit)
-            ax.plot(seg[:, 0], seg[:, 1], '-', color=color, lw=0.5, alpha=0.85)
+            ax.plot(seg[:, 0], seg[:, 1], '-', color=label_color[label], lw=0.6, alpha=0.9)
 
         if fixed_points is not None and fixed_points[idx]:
             for xrz in fixed_points[idx].values():
@@ -118,7 +123,7 @@ def plot_manifold_grid(
             ax.plot(vc[:, 0], vc[:, 1], color='0.4', lw=0.7)
         if lcfs_contours is not None and lcfs_contours[idx] is not None:
             lr, lz = lcfs_contours[idx]
-            ax.plot(lr, lz, 'g--', lw=0.7)
+            ax.plot(lr, lz, 'k--', lw=0.8)   # neutral so it doesn't clash with branch colours
 
         phi = section_phis[idx] if section_phis is not None else float('nan')
         ax.text(0.03, 0.97, f'φ = {phi:.1f}°', transform=ax.transAxes,
@@ -142,6 +147,15 @@ def plot_manifold_grid(
         fig.suptitle(title, fontsize=11)
     fig.subplots_adjust(left=left_m / figw, right=1.0 - right_m / figw,
                         top=1.0 - top_m / figh, bottom=bot_m / figh, hspace=0, wspace=0)
+
+    # one shared legend mapping each branch to its colour
+    if all_labels:
+        from matplotlib.lines import Line2D
+        handles = [Line2D([0], [0], color=label_color[l], lw=1.6) for l in all_labels]
+        names = [l.replace('_', ' ') for l in all_labels]
+        fig.legend(handles, names, loc='lower center',
+                   ncol=min(4, len(all_labels)), fontsize=7, framealpha=0.85,
+                   title='manifold branches')
 
     if out_path is not None:
         out_path = Path(out_path)

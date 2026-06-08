@@ -53,8 +53,8 @@ p.add_argument('--r_extend', type=float, default=2.0,
 p.add_argument('--tmax', type=float, default=2e4, help='max field-line tracing length (default 2e4)')
 p.add_argument('--ftol', type=float, default=1e-9, help='field-line integration tolerance (default 1e-9)')
 p.add_argument('--eps', type=float, default=1e-3, help='manifold linear-regime epsilon (default 1e-3)')
-p.add_argument('--nint', type=int, default=10, help='manifold map iterations — leg length/lobes (default 10)')
-p.add_argument('--neps', type=int, default=80, help='manifold points in the seed segment — detail (default 80)')
+p.add_argument('--nint', type=int, default=12, help='manifold map iterations — leg length/lobes (default 12)')
+p.add_argument('--neps', type=int, default=200, help='manifold points in the seed segment — detail (default 200)')
 p.add_argument('--manifold_step', type=float, default=None,
                help='break manifold curves at jumps larger than this [m] (default: auto ~8%% of span)')
 p.add_argument('--no_inward', action='store_true', help='skip the axis->origin (core) seed line')

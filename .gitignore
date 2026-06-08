@@ -6,7 +6,9 @@ runs
 __pycache__
 *.pyc
 *.pyo
+*.out
 
 # external libraries (built/installed separately, not tracked)
 ext/
 star_lite_design_raffi/
+

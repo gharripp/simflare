@@ -1,55 +1,54 @@
 #!/bin/bash
 # ══════════════════════════════════════════════════════════════════════════════
-# pyoculus manifolds — flux surfaces + X-point manifold legs over the half period
-# (3x3).  Pure simsopt + pyoculus (no mgrid/FLARE).  Only JSON is required; the
-# run dir derives from the design folder name -> runs/pyoculus/<config>/.
+# manifolds — Andrew's rigorous X-point manifold engine (mk_manifolds + plot).
+# Classifies the X-point from the on-axis monodromy / 2nd-order return map
+# (snowflake / hyperbolic / parabolic), grows each leg by arclength-targeted
+# re-seeding, and renders the 3x3 grid with zoom insets.
 #
-# Recommended entry point is the launcher (puts SLURM logs in the run folder):
-#   JSON=/data/.../pf_star_flake/design_tmp.json VESSEL=json \
-#       bash workflows/pyoculus/sbatch/manifolds.sh
+# Submit via the launcher (one job per config, logs in the run folder):
+#   bash workflows/pyoculus/sbatch/manifolds.sh <json> [<json> ...]
 #
-# Direct submit also works (logs land at runs/pyoculus/slurm_%j.* instead):
-#   JSON=... VESSEL=json sbatch workflows/pyoculus/sbatch/manifolds.sbatch
+# The launcher copies each design JSON into runs/pyoculus/<config>/ and exports
+# JSON_COPY (so mk_manifolds' OUT_DIR resolves to that run dir) before sbatch'ing
+# this script. Direct submit: JSON_COPY=/abs/path/<config>.json sbatch this.
 # ══════════════════════════════════════════════════════════════════════════════
-#SBATCH --job-name=pyoculus_manifolds
+#SBATCH --job-name=manifolds
 #SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/pyoculus/slurm_%j.out
 #SBATCH --error=/data/common/raffael.wendlinger/simflare/runs/pyoculus/slurm_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --nodes=1
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=16
+#SBATCH --ntasks=16
+#SBATCH --cpus-per-task=1
 #SBATCH --mem=24G
-#SBATCH --time=08:00:00
+#SBATCH --time=12:00:00
 
-USER_DATA="/data/common/raffael.wendlinger"
-ENV_PATH="${USER_DATA}/envs/simflare"
-JSON_PATH="${JSON:?JSON must be set (path to a design JSON with X-points)}"
-VESSEL="${VESSEL:-extended}"
-N_PHI="${N_PHI:-9}"
-N_SURF="${N_SURF:-40}"
-R_EXTEND="${R_EXTEND:-2.0}"
-EPS="${MAN_EPS:-1e-3}"
-NINT="${MAN_NINT:-10}"
-NEPS="${MAN_NEPS:-80}"
-
-CONFIG_TAG=$(basename "$(dirname "${JSON_PATH}")")
-OUT="${USER_DATA}/simflare/runs/pyoculus/${CONFIG_TAG}"
-mkdir -p "${OUT}"
+ENV_PATH="/data/common/raffael.wendlinger/envs/simflare"
+JSON_COPY="${JSON_COPY:?JSON_COPY must be set (path to the design JSON inside the run dir)}"
+PARABOLIC_TOL="${PARABOLIC_TOL:-0.1}"
 
 source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
 conda activate "${ENV_PATH}"
-export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK}
-export OPENBLAS_NUM_THREADS=${SLURM_CPUS_PER_TASK}
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
 export MPLBACKEND=Agg
 
-echo "=== pyoculus_manifolds === $(date)  host $(hostname)  config ${CONFIG_TAG}"
-echo "    out: ${OUT}"
-python workflows/pyoculus/manifolds_3x3.py \
-    --json "${JSON_PATH}" --vessel "${VESSEL}" --outdir "${OUT}" \
-    --n_phi "${N_PHI}" --n_surf "${N_SURF}" --r_extend "${R_EXTEND}" \
-    --tmax "${TMAX:-2e4}" --eps "${EPS}" --nint "${NINT}" --neps "${NEPS}"
+echo "=== manifolds === $(date)  host $(hostname)"
+echo "    json: ${JSON_COPY}   ntasks=${SLURM_NTASKS}"
 
+# Heavy field-line tracing: MPI distributes the seeds across ranks (compute_fieldlines
+# uses comm_world; rank 0 writes the data files). Tuning knobs are env-overridable
+# (MANIFOLD_TARGET_LEN, MANIFOLD_BUDGET, MANIFOLD_MAX_GENERATIONS, MANIFOLD_TMAX_FL).
+mpirun -n "${SLURM_NTASKS}" python workflows/pyoculus/mk_manifolds.py \
+    "${JSON_COPY}" --parabolic-tol "${PARABOLIC_TOL}"
 status=$?
+if [[ $status -ne 0 ]]; then
+    echo "mk_manifolds failed with exit code $status"; exit $status
+fi
+
+# Plotting is single-process (must NOT run under mpirun — it would render N copies).
+python workflows/pyoculus/plot_manifolds.py "${JSON_COPY}"
+status=$?
+
 echo "Job finished with exit code $status"
 exit $status

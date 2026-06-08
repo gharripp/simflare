@@ -26,12 +26,17 @@
 #   KPROCS=4              # HINT MPI ranks (= Slurm --ntasks); must divide NTOR
 #   MTOR=2               # field periods used by HINT
 #   NR=128 NZ=128 NTOR=64            # HINT R/Z/phi grid resolution
-#   RMINB=0.30 RMAXB=0.72 ZMINB=-0.17 ZMAXB=0.17   # HINT R-Z box [m]
+#   BOX=vessel           # fit grid + mgrid to the vessel walls (default); 'manual'
+#                        # uses RMINB/RMAXB/ZMINB/ZMAXB + LCFS±40% mgrid instead
+#   RMINB=.. RMAXB=.. ZMINB=.. ZMAXB=..  # HINT R-Z box [m] (only when BOX=manual)
 #   BETA=0.0001 BT0=0.0875           # plasma beta seed, on-axis B [T]
 #   BETA_PERCENT=0.0 IMIN=0.0        # VMEC pressure / current seed
 #   VMEC_NPHI=128 VMEC_NR=128 VMEC_NZ=128          # mgrid resolution
 #   NSTEP=20 NSTEPB=50 DT_B=0.00002  # HINT relaxation steps
 #   TIME=06:00:00 MEM=32G            # Slurm walltime / memory
+#   PLOT=1  QUANTITIES="P B"  N_PHI=9   # 3×3 plots, step [7/7] of the job
+#                                    # (PLOT=0 skip all; QUANTITIES ⊆ P B B_R B_phi B_Z)
+#   POINCARE=1  PC_SEEDS_R=45  PC_TURNS=400   # 3×3 Poincaré flux-surface plot
 #
 # Run dir: runs/hint/<json_folder>, e.g. for the JSON above →
 #   runs/hint/orginal_designA_scaled
@@ -133,3 +138,4 @@ echo ""
 echo "Monitor : squeue -u \$USER"
 echo "Logs    : ${RUN_LOG_DIR}/hint_${JID}.out"
 echo "Output  : ${RUN_DIR}/eq_${CONFIG_TAG}.nc"
+echo "Plots   : ${RUN_DIR}/hint_3x3_*.png + hint_poincare_3x3.png  (step [7/7]; PLOT=0 to skip)"

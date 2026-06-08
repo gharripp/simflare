@@ -14,11 +14,11 @@ For the distinction between the Firefly mesh and the EMC3 mesh see
 |---|---|
 | Script | `workflows/emc3_eirene/setup.py` |
 | Launcher | `bash workflows/emc3_eirene/sbatch/emc3_setup.sbatch --design-json ... --vessel ...` |
-| Mesh generator | FLARE unstructured layout (same as Firefly) — see [Why not the structured layout?](#why-not-the-structured-layout) |
-| Grid format | mmesh.nc → converted to ASCII `grid3D.dat` + `BFIELD_STRENGTH` in Python |
-| What's automated | mgrid, mmesh, grid conversion, all input files, sbatch script |
-| What needs expert iteration | SOL boundary placement, grid resolution for a new design |
-| Known caveats | `input.eir` surface indices are mesh-size dependent; single-zone SOL only; X-point unsupported |
+| Mesh generator | FLARE **structured** (`generic`) layout; FLARE writes `grid3D.dat` natively |
+| LCFS source | Tier 1: homothetic scaling from simsopt reference surface (default); Tier 2: HINT `flx_*.nc` psi_N=1; Tier 3: `--lcfs-contour FILE` (Andrew's manifold code) |
+| What's automated | mgrid, guiding contours, structured base mesh + flux tubes, all input files, sbatch script |
+| Key physics caveat | **The simsopt JSON surface is NOT the LCFS** — it is the last surface for which the coils were optimised. The true LCFS lies further out, set by X-point manifolds. See [LCFS caveat](#the-simsopt-surface-is-not-the-lcfs) below. |
+| Other caveats | `input.eir` surface indices are mesh-size dependent; single-zone SOL only |
 
 ---
 
@@ -57,57 +57,111 @@ design.json
 
 ---
 
-## Why not the structured FLARE layout?
+## The simsopt surface is NOT the LCFS
 
-The natural approach for EMC3 would be to use FLARE's structured mesh generator
-(`flare mgen`, default layout), which directly writes `grid3D.dat`, `BFIELD_STRENGTH`,
-`input.geo`, and `input.n0g`.  This works well for 2-D (axisymmetric) equilibria and
-for 3-D devices where a 2-D base mesh can be provided.
+**This is the single most important physics fact for the EMC3 mesh.**
 
-**The problem:** task 2 of the structured generator (`base_mesh`) calls
-`assert_equi2d`, which **crashes for 3-D equilibria**.  For our simsopt-based
-stellarators there is no 2-D equilibrium — only a 3-D mgrid field.  The base mesh
-has to be provided manually (typically from a Poincaré-map visualisation and expert
-choice of the SOL radial/poloidal extent).  This makes the structured path
-non-automatable without additional tooling.
+The surface stored in the simsopt JSON (`data[0][0].surface`) is the *optimization
+reference surface* — the outermost surface the coil geometry was optimised to enclose.
+It is **not** the Last Closed Flux Surface (LCFS).  Nested, closed flux surfaces
+exist *outside* of it, and the true LCFS lies further out still, determined by the
+stable/unstable manifolds of the X-points (heteroclinic tangles).
 
-The **unstructured layout** (same one used by the Firefly heat-flux pipeline) works
-for 3-D equilibria without a base mesh: task 1 traces Poincaré maps from the
-user-supplied inner-boundary seed points, and task 3 auto-grows the SOL outward in
-`delta_r` steps. The output is `mmesh.nc`, not `grid3D.dat`.
+**Consequence for the mesh:** the inner boundary of the EMC3 SOL mesh (the core
+boundary, radial index ir=0) should be AT the true LCFS, not at the simsopt
+reference surface.  Using the simsopt surface as the core boundary places the entire
+mesh *inside the confined plasma* — the actual SOL (between the real LCFS and the
+vessel wall) would be absent.
+
+### Three-tier LCFS sources
+
+The script supports three ways to supply the LCFS contour, in increasing accuracy:
+
+| Tier | Flag | Source | Status |
+|---|---|---|---|
+| 1 (default) | `--contours lcfs_nested` | Homothetic scaling of simsopt reference surface to fractions 0.98–`--sol-outer-frac` | Working; approximate |
+| 2 | `--contours hint [--hint-flx FILE]` | HINT psi_N=1 contour from `flx_*.nc` | Requires a completed HINT run |
+| 3 | `--lcfs-contour FILE` | Direct R/Z contour file (Andrew's manifold tracing) | Planned |
+
+**Tier 1 detail:** `--inner-frac 0.98` places the inner-boundary pair at 98–100%
+of the simsopt reference surface (the innermost approximation of the LCFS), and
+`--sol-outer-frac 1.5` (default) places the outermost guiding contour at 150% of
+the reference surface, reaching into the SOL toward the vessel wall.  These are
+approximate surfaces — homothetic copies of the LCFS shape, not real flux surfaces —
+but they give FLARE's interpolating base-mesh generator enough structure to build a
+SOL mesh that spans from ≈LCFS to ≈1.5× the LCFS size.
+
+**Tier 2 detail:** `hint_lcfs_contour(flx_nc_path, phi_deg)` in
+`src/preprocessing/hint_flux.py` extracts the psi_N=1 level set at the requested
+toroidal angle from HINT's `norm_s` field.  This is the free-boundary equilibrium
+LCFS — more accurate than homothetic scaling, especially for finite-β or
+configurations where the optimized surface sits well inside the true LCFS.  Requires
+a HINT run (see `workflows/hint/`).
+
+**Tier 3 detail:** once Andrew's hyperbolic tracing code is available, pass the
+output (an ordered R/Z text file, metres) to `--lcfs-contour FILE`.  This bypasses
+both scaling and HINT entirely.
 
 ---
 
-## The mmesh.nc → grid3D.dat conversion
+## Structured FLARE mesh pipeline
 
-`grid3D.dat` is the ASCII structured grid format read by the EMC3 Fortran library
-(`libEMC3.so` via eelab's f2py interface).  Its format — found by reading
-`ext/flare/src/fortran/mmesh/mmesh.f90` and cross-checking against the
-`ext/eelab/std_example/geometry/GRID_3D_DATA` file — is:
+The script uses FLARE's **structured `generic` layout** with pre-supplied
+inner-boundary and guiding-contour files (skipping FLARE's `inner_boundary` task,
+which would run Poincaré tracing and fail on chaotic configurations).
+
+```
+design.json
+    │
+    ├── 1. BiotSavart.to_mgrid()            →  mgrid.nc
+    │
+    ├── 2. FLARE model.init()               →  loads mgrid + vessel boundary
+    │
+    ├── 3. LCFS contour (tier 1/2/3)        →  1st_inner_boundary0.dat
+    │      + homothetic SOL contours               2nd_inner_boundary0.dat
+    │                                              gc1.dat … gcN.dat
+    │
+    ├── 4. FLARE mmesh structured           →  geometry/grid3D.dat (FLARE-native)
+    │      (base_mesh + flux_tubes +               geometry/bfield.dat
+    │       n0_domain tasks)                       geometry/input.geo
+    │                                              geometry/input.N0G
+    │
+    ├── 5. Write remaining geometry files   →  geometry/.geometry
+    │                                           geometry/PLATES_MAG
+    │                                           geometry/ADD_SF_N0
+    │
+    ├── 6. Write simulation input files     →  sim/input.par  sim/input.num
+    │                                           sim/input.ctr  sim/input.eir
+    │                                           sim/input.n0g
+    │
+    └── 7. Write SLURM script               →  run_emc3_eirene.sbatch
+```
+
+The structured generator's `n0_domain` task writes `grid3D.dat`, `bfield.dat`,
+`input.geo`, and `input.N0G` directly — there is no Python-level mesh conversion.
+
+---
+
+## grid3D.dat format (for reference)
+
+`grid3D.dat` is written by FLARE's `n0_domain` task (structured layout).  Its format,
+confirmed against `ext/flare/src/fortran/mmesh/mmesh.f90` and the
+`ext/eelab/std_example/geometry/GRID_3D_DATA` reference file:
 
 ```
 <srf_radi> <srf_polo> <srf_toro>          ← one header line (node counts, not cell counts)
 <phi_0>                                   ← toroidal angle of plane 0 [deg]
 <R[ip=0..srf_polo-1, ir=0]>  ...          ← srf_polo × srf_radi R values [cm]
-   ...                                    ← (wrapped however; read with list-directed I/O)
 <Z[ip=0..srf_polo-1, ir=0]>  ...          ← Z values [cm]
 <phi_1>
  ...                                      ← repeated for all srf_toro planes
 ```
 
-`BFIELD_STRENGTH` is a companion file with no header: `srf_toro × srf_polo × srf_radi`
-|B| values in Tesla, same (toroidal, poloidal, radial) order.
+`bfield.dat` (FLARE-native name; symlinked to `BFIELD_STRENGTH` for emc3_eirene) is
+a companion file with no header: `srf_toro × srf_polo × srf_radi` |B| values in Tesla.
 
-The **key insight** that makes the conversion possible: in the unstructured
-`mmesh.nc` the field lines are indexed exactly as `iline = ir × srf_polo + ip` (see
-`eelab/geometry.py`, `Mmesh.import_emc3` at line 230-238).  So for each (ir, ip) the
-R-Z nodes at all toroidal planes sit at contiguous positions in `x[inode_offset[iline]:
-inode_offset[iline]+srf_toro, :]`.  The conversion is therefore a straightforward
-reshape, not a re-interpolation.
-
-**Determining srf_polo**: `srf_polo = nt + 1` where `nt` is the `--nt` mmesh
-parameter (poloidal points on the inner boundary).  `srf_radi = nlines // srf_polo`
-where `nlines` is read from the NetCDF dimension.
+Node vs cell counts: `input.geo` stores *cell* counts (`zon_radi = srf_radi - 1`, etc.);
+the EMC3 library internally adds 1 to get the node counts used in `grid3D.dat`.
 
 **Units**: `mmesh.nc` stores R, Z in metres; `grid3D.dat` expects centimetres.
 The conversion multiplies by 100.

@@ -29,12 +29,14 @@ Georg ran VMEC in a separate `vmec2000-simsopt` env and the HINT/MKx tools in
 
 | Script | Role |
 |---|---|
-| `run_workflow.sh`      | self-contained driver: JSON → eq.nc (all 6 steps) |
-| `run_vmec_from_json.py`| simsopt JSON → fixed/free VMEC input, `wout`, `mgrid` |
-| `simsopt_to_vessel.py` | JSON SDF → HINT vessel `.dat` |
+| `run_workflow.sh`      | self-contained driver: JSON → eq.nc → plots (7 steps) |
+| `run_vmec_from_json.py`| simsopt JSON → fixed/free VMEC input, `wout`, `mgrid` (accepts explicit mgrid box) |
+| `simsopt_to_vessel.py` | JSON SDF **or** Kisslinger file → HINT vessel `.dat` (+ bbox sidecar) |
 | `simsopt_to_mgrid.py`  | JSON coils → `mgrid.nc` (alt. path) |
 | `make_hint_inputs.py`  | write the MKVAC/MKFLX/MKLIM/HINT `.inp` namelists |
 | `run_designA.sh`       | run only the MKx + HINT steps in an existing run dir |
+| `hint_3x3.py`          | 3×3 field-quantity plot of `eq_<tag>.nc` (P / \|B\|), φ 0→90° |
+| `hint_poincare_3x3.py` | 3×3 Poincaré **flux-surface** plot (field-line trace of the eq B), φ 0→90° |
 
 ## Usage
 
@@ -60,6 +62,36 @@ Run dir: `runs/hint/<json_folder><_vessel>/` (logs in `logs/`, equilibrium
 `eq_<tag>.nc`). `KPROCS` sets both the HINT MPI rank count and the Slurm
 `--ntasks`. `VESSEL` defaults to `json`; a non-default vessel adds a `_<vessel>`
 run-dir suffix.
+
+## Simulation domain
+
+By default (`BOX=vessel`) the HINT grid box **and** the coil-field `mgrid` are
+fitted to the vessel bounding box (the vessel is built first, in step [1/7], to
+size them), so the equilibrium is computed over the whole vessel interior and you
+see the edge/SOL — not just a small box clipping the limiter. `BOX=manual` keeps
+the old behaviour (explicit `RMINB/RMAXB/ZMINB/ZMAXB` + LCFS±40% mgrid).
+
+## 3×3 plots
+
+`run_workflow.sh` runs plotting as its **final step [7/7]**, in the same job right
+after HINT converges (no extra queue wait). All panels are tight/gapless and span
+**φ = 0 → 90°** (half a field period = the unique range under nfp=2 stellarator
+symmetry; generally `180/mtor`). Two kinds, both with the vessel overlaid:
+
+- `hint_3x3_P.png`, `hint_3x3_B.png` — field quantities (`QUANTITIES="P B …"`).
+- `hint_poincare_3x3.png` — **flux surfaces** via field-line tracing of the eq
+  `B`-field (RK4 + trilinear interp), revealing islands and the stochastic edge.
+
+Control: `PLOT=0` (skip all), `POINCARE=0` (skip just Poincaré), `N_PHI=9`,
+`QUANTITIES=…`, and `PC_SEEDS_R`/`PC_TURNS`/`PC_NPROC` for the Poincaré density.
+Plot failures are non-fatal (the equilibrium `eq_*.nc` is the primary output).
+
+Re-plot standalone:
+
+```bash
+python workflows/hint/hint_3x3.py          --run-dir runs/hint/<config> --quantity P
+python workflows/hint/hint_poincare_3x3.py --run-dir runs/hint/<config> --n-turns 600
+```
 
 `run_workflow.sh` provides designA-class defaults; override via env vars (grid
 box, resolution, physics, VMEC/mgrid resolution — see its header). To run it

@@ -29,6 +29,8 @@ def main():
                         "instead of the JSON's embedded SDF")
     p.add_argument("--desc-path", default="/data/common/raffael.wendlinger/simflare/ext",
                    help="path containing the star_lite_design package")
+    p.add_argument("--bounds-out", default=None, metavar="FILE",
+                   help="also write the vessel bbox 'rmin rmax zmin zmax' [m] to this file")
     args = p.parse_args()
 
     if args.desc_path:
@@ -61,6 +63,11 @@ def main():
             n_phi_sample=args.nphi_sample)
 
     print(f"wrote {out}: R={rmin:.4f}..{rmax:.4f} Z={zmin:.4f}..{zmax:.4f} (m)", flush=True)
+
+    if args.bounds_out:
+        with open(args.bounds_out, "w") as fh:
+            fh.write(f"{rmin:.8e} {rmax:.8e} {zmin:.8e} {zmax:.8e}\n")
+        print(f"wrote bounds: {args.bounds_out}", flush=True)
 
 
 if __name__ == "__main__":

@@ -198,14 +198,64 @@ compared to the 200 G floor.
 
 ---
 
+## Patch 4 — `connection.f`: CONNECTION clobbers the requested plot phi
+
+**File patched**: `ext/emc3_lite/Source/connection.f`
+
+### Problem
+
+The CONNECTION step (`connect_length`) reads the plot angle from the ctr file and
+converts it to radians:
+
+```fortran
+READ(READFI,*)PHI,FL_MAX,LC_MAX   ! PHI in degrees
+PHI = PHI*PI/1.8D2                ! → radians
+```
+
+`PHI` is later used (line ~144) to select which toroidal cross-section of the 3D
+grid is written to `LC.txt`, and is echoed into the header as `PHI/PI*180`.
+
+In between, a toroidal-B-direction diagnostic block (the Hampton incident-angle
+addition) **reuses the same variable** `phi`:
+
+```fortran
+phi =  GEO_LIM(9,1)*(1.-b)/2. +GEO_LIM(10,1)*(1.+b)/2.   ! first target element mid-phi
+call INTPOL(R,Z,PHI,BF,BR,BZ,JA)
+```
+
+This overwrites the user's `Phi_plot` with a constant (the first PFC element's
+mid-phi, ≈ 0.25° for the standard vessel target). Every CONNECTION call therefore
+writes the **same** cross-section regardless of the requested angle.
+
+### Symptom
+
+`workflows/emc3_lite/emc3_lite_lc_3x3.py` runs CONNECTION at 9 angles (0–80°) but
+all 9 `lc_*.txt` files come out byte-identical with header phi = `0.250` → every
+panel of `lc_3x3.pdf` shows the same toroidal position.
+
+### Fix
+
+Give the diagnostic its own variable so `PHI` (the plot angle) survives to the
+cross-section selection:
+
+```fortran
+real*8 :: A,B,R,Z,PHI,BF,BR,BZ,phi_ele        ! + phi_ele
+...
+phi_ele =  GEO_LIM(9,1)*(1.-b)/2. +GEO_LIM(10,1)*(1.+b)/2.
+call INTPOL(R,Z,phi_ele,BF,BR,BZ,JA)
+```
+
+Rebuild with `bash ext/emc3_lite/build.sh`, then re-run the Lc 3×3 step.
+
+---
+
 ## Summary of changes to `ext/emc3_lite/`
 
 | File | Change | Reason |
 |------|--------|--------|
 | `JOB/makefile` line ~19 | `CP0 = $(FC) $(OPT)` → `CP0 = $(FC) $(OP)` | Remove `-ffpe-trap=underflow` and `-finit-real=snan`; fast mode required for compact-stellarator fields |
 | `JOB/makefile` line ~52 | Link rule: `$(OPT)` → `$(OP)` | Match the object-file compiler flags so FPE trap initialisation is not reintroduced at link time |
-
-No Fortran source files inside `ext/emc3_lite/Source/` were modified.
+| `Source/connection.f` (`connect_length`) | Diagnostic block uses `phi_ele` instead of reusing `phi` | The reuse clobbered the user's `Phi_plot`, so every CONNECTION cross-section came out at the same (≈0.25°) plane |
 
 ---
 

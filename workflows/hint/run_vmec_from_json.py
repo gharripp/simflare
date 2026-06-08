@@ -34,6 +34,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--nphi", type=int, default=None, help="mgrid phi points per field period")
     p.add_argument("--nr", type=int, default=None)
     p.add_argument("--nz", type=int, default=None)
+    # Explicit mgrid box [m]; if all four are set they override the LCFS±expansion
+    # default (used by the workflow to make the mgrid cover the whole vessel).
+    p.add_argument("--rmin", type=float, default=None)
+    p.add_argument("--rmax", type=float, default=None)
+    p.add_argument("--zmin", type=float, default=None)
+    p.add_argument("--zmax", type=float, default=None)
     return p
 
 
@@ -123,13 +129,19 @@ def main() -> None:
     if not args.write_mgrid and not args.run_free_boundary:
         return
 
-    gamma = surf.gamma()
-    r = np.sqrt(gamma[:, :, 0] ** 2 + gamma[:, :, 1] ** 2)
-    expansion = 0.4
-    rmin = (1.0 - expansion) * float(np.min(r))
-    rmax = (1.0 + expansion) * float(np.max(r))
-    zmin = (1.0 + expansion) * float(np.min(gamma[:, :, 2]))
-    zmax = (1.0 + expansion) * float(np.max(gamma[:, :, 2]))
+    # mgrid box: explicit bounds (e.g. derived from the vessel by the workflow) win;
+    # otherwise the LCFS bounding box expanded by `expansion` on each side.
+    if None not in (args.rmin, args.rmax, args.zmin, args.zmax):
+        rmin, rmax, zmin, zmax = args.rmin, args.rmax, args.zmin, args.zmax
+        proc0_print("mgrid bounds: using explicit --rmin/--rmax/--zmin/--zmax")
+    else:
+        gamma = surf.gamma()
+        r = np.sqrt(gamma[:, :, 0] ** 2 + gamma[:, :, 1] ** 2)
+        expansion = 0.4
+        rmin = (1.0 - expansion) * float(np.min(r))
+        rmax = (1.0 + expansion) * float(np.max(r))
+        zmin = (1.0 + expansion) * float(np.min(gamma[:, :, 2]))
+        zmax = (1.0 + expansion) * float(np.max(gamma[:, :, 2]))
 
     if args.debug_grid:
         nphi = args.nphi or 64
