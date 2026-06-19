@@ -2,10 +2,13 @@
 """
 EMC3-Lite 3×3 magnetic-mesh cross-section plot.
 
-Reads GRID_3D.txt (the 3D flux-tube mesh written by EMC3-Lite's MESH step) and
-draws the mesh on top of the vessel + LCFS at 9 toroidal angles spread across
-one stellarator-symmetric half-period.  Style matches the FLARE mmesh 3×3 plot
-in `workflows/heat_flux/firefly_heat_flux.py`:
+Reads GRID_3D.txt (the 3D flux-tube mesh written by EMC3-Lite's MESH step, or by
+the external bobgrid constructor) and draws the mesh on top of the vessel + LCFS
+at 9 toroidal angles spread across whatever toroidal span the grid actually
+covers — the phi slices are taken from the grid's own phi planes, so a
+stellarator-symmetric half-period [0,180/nfp] and a full field period [0,360/nfp]
+(stellsym=False) are both handled automatically. Style matches the FLARE mmesh
+3×3 plot in `workflows/heat_flux/firefly_heat_flux.py`:
 
   • Vessel contour from WALL_DIV/vessel.kisslinger — solid black, light-grey fill
   • LCFS from the simsopt JSON — white fill, dashed black outline
@@ -47,10 +50,13 @@ args = parser.parse_args()
 
 RUN_DIR     = os.path.abspath(args.run_dir)
 OUT_DIR     = os.path.join(RUN_DIR, 'OUTPUT')
+os.makedirs(OUT_DIR, exist_ok=True)   # bobgrid run dirs have no internal MESH step
 GRID_FILE   = os.path.join(RUN_DIR, 'IN_FILES', 'GRID_3D.txt')
 if not os.path.exists(GRID_FILE):
     GRID_FILE = os.path.join(RUN_DIR, 'GRID_3D.txt')
 VESSEL_FILE = os.path.join(RUN_DIR, 'WALL_DIV', 'vessel.kisslinger')
+if not os.path.exists(VESSEL_FILE):   # bobgrid run dirs keep the vessel at top level
+    VESSEL_FILE = os.path.join(RUN_DIR, 'vessel.kisslinger')
 
 if not os.path.exists(GRID_FILE):
     sys.exit(f'ERROR: GRID_3D.txt not found at {GRID_FILE}\n'
@@ -61,7 +67,14 @@ from preprocessing.kisslinger import vessel_contour_at_phi
 
 
 def read_grid_3d(path):
-    """Parse EMC3-Lite's GRID_3D.txt (single zone).
+    """Parse EMC3-Lite GRID_3D.txt with 1..N zones.
+
+    Handles both the internal mesh_3d writer (single zone, header/data
+    interleaved) and Bob's external Mesh3d writer (1..N zones, all zone
+    header lines up front, each carrying two extra BC ints, e.g.
+    '61 500 31 3 3'). All zones must share NRAD/NPOL; planes of every zone
+    are concatenated and sorted by phi (interface planes appear twice -
+    harmless for plots).
 
     Returns
     -------
@@ -70,35 +83,60 @@ def read_grid_3d(path):
     phi_planes : ndarray, shape (NTOR,)
         Toroidal angles in degrees.
     """
-    with open(path) as fh:
-        nzonet = int(fh.readline().split()[0])
-        if nzonet != 1:
-            print(f'  WARNING: NZONET={nzonet}; only zone 0 will be plotted')
-        # SRF_RADI SRF_POLO SRF_TORO BSF_TYPE BSF_TYPE
-        toks = fh.readline().split()
-        NRAD, NPOL, NTOR = int(toks[0]), int(toks[1]), int(toks[2])
+    lines = open(path).read().splitlines()
+    li  = [0]
+    buf = []
 
-        phi  = np.zeros(NTOR)
-        # Fortran column-major: SRF_POLO is "slow", SRF_RADI is "fast"
-        # Total nodes per plane = NRAD * NPOL
-        N_per_plane = NRAD * NPOL
-        R = np.zeros((NTOR, NRAD, NPOL))
-        Z = np.zeros((NTOR, NRAD, NPOL))
+    def next_line_tokens():
+        while True:
+            t = lines[li[0]].split(); li[0] += 1
+            if t:
+                return t
 
-        for K in range(NTOR):
-            phi[K] = float(fh.readline().strip())
-            # Read NRAD*NPOL R values (free-format, may span many lines)
-            vals = []
-            while len(vals) < N_per_plane:
-                vals.extend(float(x) for x in fh.readline().split())
-            arr_R = np.array(vals[:N_per_plane])
-            R[K]  = arr_R.reshape(NPOL, NRAD).T   # Fortran column-major → (NRAD, NPOL)
+    def take(n):
+        while len(buf) < n:
+            buf.extend(lines[li[0]].split()); li[0] += 1
+        out = buf[:n]; del buf[:n]
+        return out
 
-            vals = []
-            while len(vals) < N_per_plane:
-                vals.extend(float(x) for x in fh.readline().split())
-            arr_Z = np.array(vals[:N_per_plane])
-            Z[K]  = arr_Z.reshape(NPOL, NRAD).T
+    nzonet = int(next_line_tokens()[0])
+    # Bob's Mesh3d writer puts ALL zone header lines up front (with 2 BC
+    # ints each), then the plane data zone by zone. The internal mesh_3d
+    # writer interleaves header/data - detect by peeking the line after
+    # the first header: interleaved => it is a single float (phi).
+    headers = [next_line_tokens()]
+    peek = lines[li[0]].split()
+    interleaved = (len(peek) == 1)
+    if not interleaved:
+        for _z in range(1, nzonet):
+            headers.append(next_line_tokens())
+
+    Rs, Zs, phis = [], [], []
+    NRAD = NPOL = None
+    for _z in range(nzonet):
+        if interleaved and _z > 0:
+            assert not buf, 'leftover tokens before zone header'
+            headers.append(next_line_tokens())
+        hd = headers[_z]
+        nr, np_, nt = int(hd[0]), int(hd[1]), int(hd[2])
+        if NRAD is None:
+            NRAD, NPOL = nr, np_
+        elif (nr, np_) != (NRAD, NPOL):
+            print(f'  WARNING: zone {_z} is {nr}x{np_}, expected '
+                  f'{NRAD}x{NPOL} - skipping')
+            for _k in range(nt):
+                take(1); take(2 * nr * np_)
+            continue
+        for _k in range(nt):
+            phis.append(float(take(1)[0]))
+            # Fortran column-major: SRF_POLO is "slow", SRF_RADI is "fast"
+            Rs.append(np.array(take(nr * np_), float).reshape(np_, nr).T)
+            Zs.append(np.array(take(nr * np_), float).reshape(np_, nr).T)
+
+    order = np.argsort(phis)
+    R   = np.array(Rs)[order]
+    Z   = np.array(Zs)[order]
+    phi = np.array(phis)[order]
 
     # EMC3-Lite marks "non-existing" field lines (those that left the domain or
     # back-folded radially) by zeroing the node and all radial nodes beyond it
@@ -107,7 +145,6 @@ def read_grid_3d(path):
     dead = (R == 0.0) & (Z == 0.0)
     R[dead] = np.nan
     Z[dead] = np.nan
-
     return R * 0.01, Z * 0.01, phi   # cm → m
 
 

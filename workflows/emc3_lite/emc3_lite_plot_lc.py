@@ -79,14 +79,13 @@ def read_lc_txt(path):
 def plot_lc_slice(ax, RR, ZZ, LC, phi_deg, lc_max=None,
                   vessel_R=None, vessel_Z=None, vessel_phi=None,
                   cmap=None, norm=None, show_cbar=True, title=True):
-    """Plot one LC cross-section on *ax*.  Returns the scatter PathCollection."""
-    # Cell-centre coordinates (cm → m already done in read_lc_txt)
-    R_cell = 0.5 * (RR[:-1, :-1] + RR[1:, 1:])
-    Z_cell = 0.5 * (ZZ[:-1, :-1] + ZZ[1:, 1:])
-
-    # Only show cells with valid (> 0) connection lengths; skip inner-plasma zeros
-    valid  = LC > 0
-    R_v, Z_v, C_v = R_cell[valid], Z_cell[valid], LC[valid]
+    """Plot one LC cross-section on *ax*.  Returns the QuadMesh and norm."""
+    # LC.txt is a structured flux-aligned quad mesh: nodes RR/ZZ are (NPOL+1, NRAD)
+    # and one cell value LC is (NPOL, NRAD-1) — pcolormesh's flat-shading layout.
+    # Mask LC<=0 (un-gridded core + dead SOL cells) so the fill is a continuous
+    # colormap rather than a scatter of square markers with gaps.
+    valid = LC > 0
+    C_v   = LC[valid]
 
     if norm is None:
         lc_max_ = lc_max if lc_max else np.percentile(C_v, 99) if C_v.size else 1.0
@@ -94,10 +93,10 @@ def plot_lc_slice(ax, RR, ZZ, LC, phi_deg, lc_max=None,
         norm = plt.Normalize(vmin=lc_min_, vmax=lc_max_)
 
     cmap = cmap or plt.cm.viridis
-    pt_size = max(0.3, 2500 / max(R_v.size, 1))
+    LCm  = np.ma.masked_less_equal(LC, 0.0)
 
-    sc = ax.scatter(R_v, Z_v, c=C_v, cmap=cmap, norm=norm,
-                    s=pt_size, marker='s', linewidths=0, rasterized=True)
+    sc = ax.pcolormesh(RR, ZZ, LCm, cmap=cmap, norm=norm,
+                       shading='flat', rasterized=True)
 
     if vessel_R is not None:
         Rv = np.append(vessel_R, vessel_R[0])

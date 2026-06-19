@@ -51,6 +51,13 @@ __all__ = [
 INNER1_NAME = "1st_inner_boundary0.dat"
 INNER2_NAME = "2nd_inner_boundary0.dat"
 
+_ORDINALS = ["1st", "2nd", "3rd"] + [f"{i}th" for i in range(4, 130)]
+
+
+def _inner_boundary_names(block_idx: int) -> tuple[str, str]:
+    return (f"{_ORDINALS[0]}_inner_boundary{block_idx}.dat",
+            f"{_ORDINALS[1]}_inner_boundary{block_idx}.dat")
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # contour conditioning
@@ -138,30 +145,38 @@ def write_curve_dat(path: str, R: np.ndarray, Z: np.ndarray) -> str:
 
 def write_inner_boundaries(geo_dir: str,
                            inner1: tuple[np.ndarray, np.ndarray],
-                           inner2: tuple[np.ndarray, np.ndarray]) -> tuple[str, str]:
+                           inner2: tuple[np.ndarray, np.ndarray],
+                           block_idx: int = 0) -> tuple[str, str]:
     """Write the two inner-boundary curves FLARE's ``load_inner_boundary`` expects.
 
     *inner1* is the innermost (1st) boundary, *inner2* the next one out (2nd).
+    *block_idx* selects the FLARE block (0-indexed); filenames follow FLARE's
+    ``inner_boundary_filename()`` pattern: ``<ordinal>_inner_boundary<iblock>.dat``.
     """
-    p1 = write_curve_dat(os.path.join(geo_dir, INNER1_NAME), *inner1)
-    p2 = write_curve_dat(os.path.join(geo_dir, INNER2_NAME), *inner2)
+    n1, n2 = _inner_boundary_names(block_idx)
+    p1 = write_curve_dat(os.path.join(geo_dir, n1), *inner1)
+    p2 = write_curve_dat(os.path.join(geo_dir, n2), *inner2)
     return p1, p2
 
 
 def write_guiding_contours(geo_dir: str,
-                           contours: Sequence[tuple[np.ndarray, np.ndarray]]
-                           ) -> str:
-    """Write ``gc1.dat … gcN.dat`` (innermost→outermost) and return the namelist list.
+                           contours: Sequence[tuple[np.ndarray, np.ndarray]],
+                           prefix: str = "gc") -> str:
+    """Write ``{prefix}1.dat … {prefix}N.dat`` and return the namelist list string.
 
     The returned string is suitable for ``guiding_contour = "<...>"`` in
     ``&MmeshParameters`` (filenames relative to *geo_dir*, which FLARE runs in).
     The outermost contour is the outer simulation boundary.
+
+    *prefix* defaults to ``"gc"`` (backward-compatible single-block filenames
+    ``gc1.dat``, ``gc2.dat`` …).  For multi-block meshes, pass e.g.
+    ``prefix="gc_blk3_"`` to write ``gc_blk3_1.dat``, ``gc_blk3_2.dat`` …
     """
     if len(contours) < 1:
         raise ValueError("need at least one guiding contour (the outer boundary)")
     names = []
     for i, (R, Z) in enumerate(contours, start=1):
-        name = f"gc{i}.dat"
+        name = f"{prefix}{i}.dat"
         write_curve_dat(os.path.join(geo_dir, name), R, Z)
         names.append(name)
     return ", ".join(names)

@@ -51,6 +51,10 @@ parser.add_argument('--run-dir', default=os.path.join(REPO_ROOT, 'runs', 'emc3_l
                     metavar='DIR', help='EMC3-Lite run directory')
 parser.add_argument('--n-phi', type=int, default=9, metavar='N',
                     help='Number of phi slices (default 9 → 3×3 grid)')
+parser.add_argument('--phi-max', type=float, default=None, dest='phi_max',
+                    help='Upper phi [deg] for the slice spread (default: read from '
+                         'start_input.ctr = half field period). Pass the mesh span '
+                         'for an external/bobgrid grid (e.g. full period if no stellsym).')
 parser.add_argument('--lc-max', type=float, default=None,
                     help='Colorbar upper limit [m] (default: 99th percentile)')
 parser.add_argument('--no-run', action='store_true',
@@ -61,25 +65,31 @@ args = parser.parse_args()
 
 RUN_DIR     = os.path.abspath(args.run_dir)
 OUT_DIR     = os.path.join(RUN_DIR, 'OUTPUT')
+os.makedirs(OUT_DIR, exist_ok=True)
 VESSEL_FILE = os.path.join(RUN_DIR, 'WALL_DIV', 'vessel.kisslinger')
+if not os.path.exists(VESSEL_FILE):           # bobgrid keeps the vessel at root too
+    VESSEL_FILE = os.path.join(RUN_DIR, 'vessel.kisslinger')
 
 # ── import shared helpers ──────────────────────────────────────────────────────
 sys.path.insert(0, SCRIPT_DIR)
 from emc3_lite_plot_lc import read_lc_txt
 from preprocessing.kisslinger import vessel_contour_at_phi
 
-# ── read field period from start_input.ctr ────────────────────────────────────
+# ── phi spread: explicit --phi-max, else read field period from start_input.ctr ─
 phi_max_deg = 90.0   # default: nfp=2 half-period
-try:
-    with open(os.path.join(RUN_DIR, 'start_input.ctr')) as fh:
-        for line in fh:
-            parts = line.split()
-            # K_REF  PHI_A  PHI_B  NRAD  NTOR
-            if len(parts) >= 5 and parts[0].replace('.', '').isdigit():
-                phi_max_deg = float(parts[2]) / 2.0   # half of full field period
-                break
-except Exception:
-    pass
+if args.phi_max is not None:
+    phi_max_deg = args.phi_max
+else:
+    try:
+        with open(os.path.join(RUN_DIR, 'start_input.ctr')) as fh:
+            for line in fh:
+                parts = line.split()
+                # K_REF  PHI_A  PHI_B  NRAD  NTOR
+                if len(parts) >= 5 and parts[0].replace('.', '').isdigit():
+                    phi_max_deg = float(parts[2]) / 2.0   # half of full field period
+                    break
+    except Exception:
+        pass
 print(f'Phi range: 0 → {phi_max_deg:.1f}°  ({args.n_phi} slices)')
 
 phi_angles = np.linspace(0.0, phi_max_deg, args.n_phi, endpoint=False)
@@ -95,19 +105,19 @@ if json_path is None:
 
 # ── verify the upstream pipeline has actually produced the required files ─────
 if not args.no_run:
-    required = [
-        os.path.join(RUN_DIR, 'IN_FILES', 'GRID_3D.txt'),
-        os.path.join(RUN_DIR, 'IN_FILES', 'PLATES_MAG'),
-        os.path.join(RUN_DIR, 'IN_FILES', 'Reference_Mesh'),
-    ]
-    missing = [p for p in required if not os.path.exists(p) or os.path.getsize(p) == 0]
+    # The grid + target geometry must exist. The internal basemesh pipeline writes
+    # them into IN_FILES/; the external (bobgrid) grid writes them at the run-dir
+    # root and has NO Reference_Mesh (it doesn't use a basemesh), so only require
+    # the grid + plates and accept either location.
+    def _have(name):
+        return any(os.path.exists(p := os.path.join(RUN_DIR, d, name))
+                   and os.path.getsize(p) > 0 for d in ('IN_FILES', '.'))
+    missing = [n for n in ('GRID_3D.txt', 'PLATES_MAG') if not _have(n)]
     if missing:
         sys.exit(
-            'ERROR: the EMC3-Lite compute pipeline did not finish successfully.\n'
-            'Missing or empty files:\n  ' + '\n  '.join(missing) +
-            '\n\nCheck the basemesh.log / start.log in OUTPUT/ — the basemesh step '
-            'most likely could not find flux surfaces.  Re-run the compute job '
-            '(emc3_lite_designA_test.py) and inspect its output.'
+            'ERROR: missing EMC3-Lite grid/target files: ' + ', '.join(missing) +
+            '\nRun the compute pipeline (emc3_lite_designA_test.py) or the bobgrid '
+            'mesh+run stages first.'
         )
 
 # ── run CONNECTION for each phi angle ─────────────────────────────────────────
@@ -248,16 +258,17 @@ for i, d in enumerate(datasets):
         ax.plot(np.append(R_l, R_l[0]), np.append(Z_l, Z_l[0]),
                 'k--', lw=0.8, zorder=3)
 
-    # ── Lc scatter ────────────────────────────────────────────────────────────
-    R_cell = 0.5 * (d['RR'][:-1, :-1] + d['RR'][1:, 1:])
-    Z_cell = 0.5 * (d['ZZ'][:-1, :-1] + d['ZZ'][1:, 1:])
-    valid  = d['LC'] > 0
-    if valid.any():
-        pt   = max(0.3, 2500 / valid.sum())
-        sc   = ax.scatter(R_cell[valid], Z_cell[valid], c=d['LC'][valid],
-                          cmap=viridis, norm=norm,
-                          s=pt, marker='s', linewidths=0, rasterized=True, zorder=4)
-        sc_ref = sc
+    # ── Lc filled mesh ────────────────────────────────────────────────────────
+    # LC.txt is a structured flux-aligned quad mesh: nodes RR/ZZ are (NPOL+1, NRAD)
+    # and one cell value LC is (NPOL, NRAD-1) — exactly pcolormesh's flat-shading
+    # layout.  Mask LC<=0 (un-gridded core + dead SOL cells); no valid cell touches
+    # a dead (0,0) node, so the fill is clean (continuous colormap, no marker gaps).
+    LCm = np.ma.masked_less_equal(d['LC'], 0.0)
+    if LCm.count():
+        pc = ax.pcolormesh(d['RR'], d['ZZ'], LCm,
+                           cmap=viridis, norm=norm, shading='flat',
+                           rasterized=True, zorder=4)
+        sc_ref = pc
 
     ax.text(0.03, 0.97,
             f'φ={phi:.1f}°',

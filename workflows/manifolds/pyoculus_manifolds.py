@@ -14,14 +14,14 @@ half field period it:
   3. saves the data into per-kind subfolders and assembles a square grid with
      identical axes and vessel + LCFS overlaid.
 
-Layout under the run dir (default ``runs/pyoculus/<config>/``):
+Layout under the run dir (default ``runs/manifolds/<config>/``):
     manifolds_3x3.png / .pdf        ← plots at the top level
     flux_punctures/flux_punctures_<i>.txt
     manifold_top/manifold_top_<±>_<stable|unstable>_<i>.txt
     manifold_bot/manifold_bot_<±>_<stable|unstable>_<i>.txt
 
 Example:
-    python workflows/pyoculus/manifolds_3x3.py \\
+    python workflows/manifolds/manifolds_3x3.py \\
         --json /data/common/raffael.wendlinger/data/pf_star_flake/design_tmp.json \\
         --vessel json --n_phi 9 --n_surf 12 --r_extend 1.6
 """
@@ -44,7 +44,7 @@ p.add_argument('--json', required=True, help='simsopt design JSON (magnetic fiel
 p.add_argument('--vessel', default='extended',
                help="vessel boundary stem, or 'json' for the design SDF (default: extended)")
 p.add_argument('--outdir', default=None,
-               help='output dir (default: <repo>/runs/pyoculus/<config>, config from the JSON folder)')
+               help='output dir (default: <repo>/runs/manifolds/<config>, config from the JSON folder)')
 p.add_argument('--n_phi', type=int, default=9, help='toroidal planes / subplots (default 9)')
 p.add_argument('--n_surf', type=int, default=40, help='flux-surface field lines per seed line (default 40)')
 p.add_argument('--r_extend', type=float, default=2.0,
@@ -63,7 +63,7 @@ args = p.parse_args()
 
 config = os.path.basename(os.path.dirname(os.path.abspath(args.json))) or 'design'
 outdir = os.path.abspath(args.outdir or
-                         os.path.join(REPO_ROOT, 'runs', 'pyoculus', config))
+                         os.path.join(REPO_ROOT, 'runs', 'manifolds', config))
 flux_dir = os.path.join(outdir, 'flux_punctures')
 os.makedirs(flux_dir, exist_ok=True)
 

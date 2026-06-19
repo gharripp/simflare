@@ -172,9 +172,13 @@ def wall_surface_xyz(
     ``[phi_start_deg, phi_end_deg]`` and resamples each R-Z contour to *n_theta*
     poloidal points (parametrised by poloidal angle about the slice centroid).
 
-    Returns a dict with 2-D arrays ``X, Y, Z`` of shape ``(n_theta, n_phi)`` and
-    1-D ``phi_deg`` / ``theta_deg`` axes — suitable for ``plot_surface`` and for
-    binning a strike-point density onto the same (phi, theta) grid.
+    The poloidal direction is **closed**: the θ=0 row is duplicated at θ=360 so
+    ``plot_surface`` wraps the loop without an inboard seam/gap.  Returns a dict
+    with 2-D arrays ``X, Y, Z`` of shape ``(n_theta+1, n_phi)`` and 1-D
+    ``phi_deg`` (len ``n_phi``) / ``theta_deg`` (len ``n_theta+1``, ending at
+    360) axes — suitable for ``plot_surface`` and for binning a strike-point
+    density onto the same (phi, theta) grid (``theta_deg`` gives ``n_theta``
+    poloidal cells that tile the full 0–360° loop).
     """
     from moose.geometry.surfaces.torosurf import Torosurf
 
@@ -205,6 +209,12 @@ def wall_surface_xyz(
         X[:, k] = R_i * np.cos(phi_rad)
         Y[:, k] = R_i * np.sin(phi_rad)
         Z[:, k] = Z_i
+
+    # close the poloidal loop (θ=360 ≡ θ=0) so the surface has no inboard seam
+    X = np.vstack([X, X[0:1, :]])
+    Y = np.vstack([Y, Y[0:1, :]])
+    Z = np.vstack([Z, Z[0:1, :]])
+    theta_deg = np.append(theta_deg, 360.0)
 
     return {'X': X, 'Y': Y, 'Z': Z, 'phi_deg': phi_deg, 'theta_deg': theta_deg}
 

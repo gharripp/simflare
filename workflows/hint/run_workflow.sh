@@ -160,9 +160,10 @@ if [ "${PLOT:-1}" != "0" ]; then
   done
   # Poincaré flux-surface panels (field-line tracing). POINCARE=0 to skip.
   if [ "${POINCARE:-1}" != "0" ]; then
+    # --run-dir holds the copied design JSON → optimization-surface overlay is auto-found.
     python "${WF}/hint_poincare_3x3.py" --run-dir "${RUN}" --n-phi "${N_PHI:-9}" \
-      --n-seeds-r "${PC_SEEDS_R:-45}" --n-turns "${PC_TURNS:-400}" \
-      --nproc "${PC_NPROC:-${SLURM_NTASKS:-4}}" \
+      --n-seeds-r "${PC_SEEDS_R:-60}" --n-seeds-outer "${PC_SEEDS_OUTER:-40}" \
+      --n-turns "${PC_TURNS:-400}" --nproc "${PC_NPROC:-${SLURM_NTASKS:-4}}" \
       || echo "WARNING: Poincaré plot failed"
   fi
   ls -la "${RUN}"/hint_3x3_*.png "${RUN}"/hint_poincare_3x3.png 2>/dev/null || true

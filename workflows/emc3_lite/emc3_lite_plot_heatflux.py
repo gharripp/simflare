@@ -154,15 +154,15 @@ for i_plt, pd in enumerate(plate_data):
     cmap.set_bad(color='#222222')
 
     fig, ax = plt.subplots(figsize=(9, 5))
-    pcm = ax.pcolormesh(pol_idx, tor_idx, d_plot,
+    pcm = ax.pcolormesh(tor_idx, pol_idx, d_plot.T,
                         cmap=cmap, vmin=max(vmin, 1e-30), vmax=vmax,
                         shading='auto', rasterized=True)
     cbar = fig.colorbar(pcm, ax=ax, pad=0.02)
     cbar.set_label('Heat deposition [arb.]', fontsize=10)
     cbar.ax.tick_params(labelsize=8)
 
-    ax.set_xlabel('Poloidal coordinate (normalised)', fontsize=10)
-    ax.set_ylabel('Toroidal coordinate (normalised)', fontsize=10)
+    ax.set_xlabel('Toroidal coordinate (normalised)', fontsize=10)
+    ax.set_ylabel('Poloidal coordinate (normalised)', fontsize=10)
     ax.set_title(f'EMC3-Lite heat deposition — {name}\n'
                  f'Total power = {pd["power_W"]:.3e} W   '
                  f'NEP×NET = {nep}×{net}  (displayed 1:{DS})',

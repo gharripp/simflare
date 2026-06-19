@@ -36,7 +36,9 @@
 #   TIME=06:00:00 MEM=32G            # Slurm walltime / memory
 #   PLOT=1  QUANTITIES="P B"  N_PHI=9   # 3×3 plots, step [7/7] of the job
 #                                    # (PLOT=0 skip all; QUANTITIES ⊆ P B B_R B_phi B_Z)
-#   POINCARE=1  PC_SEEDS_R=45  PC_TURNS=400   # 3×3 Poincaré flux-surface plot
+#   POINCARE=1  PC_SEEDS_R=60  PC_SEEDS_OUTER=40  PC_TURNS=400   # 3×3 Poincaré
+#                        # flux-surface plot (per-field-line colour, vessel = black,
+#                        # optimization surface from the JSON = red dashed)
 #
 # Run dir: runs/hint/<json_folder>, e.g. for the JSON above →
 #   runs/hint/orginal_designA_scaled

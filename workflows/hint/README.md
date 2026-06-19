@@ -81,10 +81,15 @@ symmetry; generally `180/mtor`). Two kinds, both with the vessel overlaid:
 - `hint_3x3_P.png`, `hint_3x3_B.png` — field quantities (`QUANTITIES="P B …"`).
 - `hint_poincare_3x3.png` — **flux surfaces** via field-line tracing of the eq
   `B`-field (RK4 + trilinear interp), revealing islands and the stochastic edge.
+  Each field line is coloured separately (tab20, like the manifold plots) so
+  nested surfaces stand out; the **vessel** is a black line and the design's
+  **optimization surface** (from the run's JSON) is overlaid red-dashed. Extra
+  seeds are placed outboard (`PC_SEEDS_OUTER`) to resolve the edge surfaces.
 
 Control: `PLOT=0` (skip all), `POINCARE=0` (skip just Poincaré), `N_PHI=9`,
-`QUANTITIES=…`, and `PC_SEEDS_R`/`PC_TURNS`/`PC_NPROC` for the Poincaré density.
-Plot failures are non-fatal (the equilibrium `eq_*.nc` is the primary output).
+`QUANTITIES=…`, and `PC_SEEDS_R`/`PC_SEEDS_OUTER`/`PC_TURNS`/`PC_NPROC` for the
+Poincaré density. Plot failures are non-fatal (the equilibrium `eq_*.nc` is the
+primary output).
 
 Re-plot standalone:
 

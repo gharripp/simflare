@@ -2,12 +2,12 @@
 # ══════════════════════════════════════════════════════════════════════════════
 # manifolds.sh — submit Andrew's manifold engine (mk_manifolds + plot_manifolds)
 # for one or more designs, one MPI job per config, SLURM logs + outputs in
-# runs/pyoculus/<config>/.
+# runs/manifolds/<config>/.
 #
 # Usage (from repo root) — one or more JSON paths or a glob:
-#   bash workflows/pyoculus/sbatch/manifolds.sh \
+#   bash workflows/manifolds/sbatch/manifolds.sh \
 #       /data/common/raffael.wendlinger/data/pf_star_flake/design_tmp.json
-#   bash workflows/pyoculus/sbatch/manifolds.sh \
+#   bash workflows/manifolds/sbatch/manifolds.sh \
 #       /data/common/raffael.wendlinger/data/archive_may13/all_in_one_array/scripts/original_runs/output/*/design_opt_final.json
 #
 # Env overrides: NTASKS=32  PARABOLIC_TOL=0.1  TIME=12:00:00
@@ -24,7 +24,7 @@ if [[ $# -lt 1 ]]; then
 fi
 
 REPO="/data/common/raffael.wendlinger/simflare"
-SBATCH_FILE="workflows/pyoculus/sbatch/manifolds.sbatch"
+SBATCH_FILE="workflows/manifolds/sbatch/manifolds.sbatch"
 NTASKS="${NTASKS:-16}"
 TIME="${TIME:-12:00:00}"
 PARABOLIC_TOL="${PARABOLIC_TOL:-0.1}"
@@ -47,7 +47,7 @@ for JSON in "$@"; do
         echo "  [skip] incompatible config (no X-point/SDF): $JSON" >&2; continue
     fi
     CONFIG_TAG=$(basename "$(dirname "$JSON")")
-    RUN_DIR="${REPO}/runs/pyoculus/${CONFIG_TAG}"
+    RUN_DIR="${REPO}/runs/manifolds/${CONFIG_TAG}"
     mkdir -p "$RUN_DIR"
     JSON_COPY="${RUN_DIR}/${CONFIG_TAG}.json"
     cp -f "$JSON" "$JSON_COPY"           # provenance + makes mk_manifolds OUT_DIR = RUN_DIR

@@ -35,6 +35,17 @@ JSON=/data/common/raffael.wendlinger/data/orginal_designA_scaled/designA_after_s
 JSON=/data/common/raffael.wendlinger/data/orginal_designA_scaled/designA_after_scaled.json VESSEL=extended KPROCS=8 TIME=08:00:00 bash workflows/hint/hint.sh
 
 
+# ---- STANDARD ANALYSIS (unified dashboard: ballooning + flare + firefly) ----
+JSON=/data/common/raffael.wendlinger/data/star_flake/star_flake.json bash workflows/standard_analysis/sbatch/standard_analysis.sh
+# rebuild just the montage from existing outputs (no SLURM):
+DASH_ONLY=1 JSON=/data/common/raffael.wendlinger/data/star_flake/star_flake.json bash workflows/standard_analysis/sbatch/standard_analysis.sh
+
+
+# ---- BALLOONING (ideal ballooning stability scan) ----
+JSON=/data/common/raffael.wendlinger/data/pf_star_flake/pf_star_flake.json SMOKE=1 bash workflows/ballooning/sbatch/ballooning.sh
+JSON=/data/common/raffael.wendlinger/data/star_flake/star_flake.json BETA_PERCENT=0.5 bash workflows/ballooning/sbatch/ballooning.sh
+
+
 # ---- PyOculus ----
-JSON=/data/common/raffael.wendlinger/data/jellyfish/singular.json VESSEL=json   bash workflows/pyoculus/sbatch/manifolds.sh
-JSON=/data/common/raffael.wendlinger/data/pf_star_flake/design_tmp.json VESSEL=json bash workflows/pyoculus/sbatch/manifolds.sh
+JSON=/data/common/raffael.wendlinger/data/jellyfish/singular.json VESSEL=json   bash workflows/manifolds/sbatch/manifolds.sh
+JSON=/data/common/raffael.wendlinger/data/pf_star_flake/design_tmp.json VESSEL=json bash workflows/manifolds/sbatch/manifolds.sh

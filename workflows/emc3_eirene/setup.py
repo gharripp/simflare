@@ -57,7 +57,8 @@ parser = argparse.ArgumentParser(
 parser.add_argument('--json', required=True, metavar='FILE',
                     help='simsopt archive JSON (design_opt_final.json)')
 parser.add_argument('--vessel',  default=None, metavar='FILE',
-                    help='vessel kisslinger file (omit to use vessel embedded in JSON)')
+                    help='vessel kisslinger file, or "json" to explicitly use the vessel '
+                         'embedded in the JSON (same as omitting --vessel)')
 parser.add_argument('--run-dir', default=None, metavar='DIR',
                     help='override run directory (default: runs/emc3_eirene/<config>[_<vessel>])')
 parser.add_argument('--submit',  action='store_true',
@@ -70,6 +71,18 @@ parser.add_argument('--nz',   type=int, default=128,
                     help='mgrid Z points (default: 128)')
 parser.add_argument('--nphi-mgrid', type=int, default=64, dest='nphi_mgrid',
                     help='mgrid toroidal planes per field period (default: 64)')
+parser.add_argument('--mgrid-margin', type=float, default=0.10, dest='mgrid_margin',
+                    help='fractional margin added to vessel bounding box for the mgrid '
+                         'domain on the outboard/Z sides (default: 0.10 = 10%%).')
+parser.add_argument('--mgrid-rmin', type=float, default=0.10, dest='mgrid_rmin',
+                    help='absolute inner R boundary of the mgrid in metres (default: 0.10). '
+                         'Overrides the fractional margin on the inboard side so that divertor '
+                         'field lines spiralling inside the vessel R_min never exit the grid.')
+parser.add_argument('--mgrid-zhalf', type=float, default=None, dest='mgrid_zhalf',
+                    help='absolute half-extent of the mgrid Z domain in metres (default: None = '
+                         'use fractional margin).  Overrides the fractional margin on both Z '
+                         'sides so that separatrix-arm field lines exiting above/below the '
+                         'vessel never exit the grid.  Typical: 0.35 for design-A class vessels.')
 
 # ── mmesh (SOL mesh) parameters ───────────────────────────────────────────────
 parser.add_argument('--np',        type=int,   default=180, dest='np_mesh',
@@ -93,10 +106,12 @@ parser.add_argument('--layout', choices=['structured', 'unstructured'],
                     help='mesh layout: "structured" = FLARE generic base mesh guided by '
                          'flux-surface contours (writes EMC3 inputs natively); '
                          '"unstructured" = legacy FLARE unstructured SOL mesh (default: structured)')
-parser.add_argument('--contours', choices=['lcfs_nested', 'hint'], default='lcfs_nested',
+parser.add_argument('--contours', choices=['lcfs_nested', 'hint', 'manifold'],
+                    default='lcfs_nested',
                     help='source of guiding flux-surface contours for --layout structured: '
                          '"lcfs_nested" = scale the LCFS inward (robust, vacuum-flux-free); '
-                         '"hint" = HINT-derived surfaces (chaotic configs; see hint_flux). '
+                         '"hint" = HINT-derived surfaces (chaotic configs; see hint_flux); '
+                         '"manifold" = Poincaré/manifold-derived (requires --manifold-run-dir). '
                          '(default: lcfs_nested)')
 parser.add_argument('--n-guiding', type=int, default=4, dest='n_guiding',
                     help='structured: number of guiding contours in the SOL (default: 4)')
@@ -118,6 +133,33 @@ parser.add_argument('--lcfs-contour', default=None, metavar='FILE', dest='lcfs_c
 parser.add_argument('--hint-flx', default=None, metavar='FILE', dest='hint_flx',
                     help='structured + --contours hint: path to the HINT flx_*.nc (norm_s) '
                          'file; if omitted setup.py searches runs/hint/<config>/flx_*.nc')
+parser.add_argument('--manifold-run-dir', default=None, metavar='DIR',
+                    dest='manifold_run_dir',
+                    help='structured + --contours manifold: path to a pre-computed '
+                         'manifolds_src.py run directory (e.g. runs/manifolds/<config>/). '
+                         'If omitted or the data does not exist there, manifold tracing '
+                         'is run on-the-fly into runs/manifolds/<config>/.')
+parser.add_argument('--n-blocks', type=int, default=None, metavar='N',
+                    dest='n_blocks',
+                    help='number of toroidal blocks for the structured mesh.  '
+                         'Each block independently traces only half-period/N degrees, '
+                         'improving robustness near X-points (analogous to the bobgrid '
+                         'zone approach).  Default: auto-detect from the number of '
+                         'Poincaré phi planes when --contours manifold, otherwise 1.')
+parser.add_argument('--manifold-phi-idx', type=int, default=0, metavar='I',
+                    dest='manifold_phi_idx',
+                    help='structured + --contours manifold: phi-plane index in the manifold '
+                         'data corresponding to base_phi (default: 0 = phi=0°).')
+parser.add_argument('--n-inner-surfaces', type=int, default=2, metavar='N',
+                    dest='n_inner_surfaces',
+                    help='structured + --contours manifold: number of intermediate '
+                         'flux-surface guiding contours derived from interior Poincaré '
+                         'data (default: 2).')
+parser.add_argument('--sol-mid-frac', type=float, default=0.75, metavar='F',
+                    dest='sol_mid_frac',
+                    help='structured + --contours manifold: fractional position of the '
+                         'mid-SOL guiding contour between the manifold envelope and the '
+                         'vessel wall (0 = at envelope, 1 = at vessel; default: 0.75).')
 
 # ── EMC3-EIRENE physics parameters ───────────────────────────────────────────
 parser.add_argument('--D-perp',   type=float, default=0.5, dest='D_perp',
@@ -132,10 +174,17 @@ parser.add_argument('--T-core',   type=float, default=100.0, dest='T_core',
 # ── SLURM parameters ─────────────────────────────────────────────────────────
 parser.add_argument('--ntasks',    type=int, default=8,
                     help='MPI tasks for emc3_eirene (default: 8)')
+parser.add_argument('--sim-mem',   default='64G', dest='sim_mem',
+                    help='SLURM memory limit for the emc3_eirene run job (default: 64G)')
 parser.add_argument('--time',      default='08:00:00',
                     help='SLURM wall time (default: 08:00:00)')
 
 args = parser.parse_args()
+
+# Normalize --vessel json / --vessel embedded → None (use JSON-embedded vessel,
+# same as omitting --vessel; avoids appending _json to the run directory name).
+if args.vessel and args.vessel.lower() in ('json', 'embedded'):
+    args.vessel = None
 
 # ── derived imports (after args to give argparse quick feedback) ──────────────
 import matplotlib as mpl
@@ -242,21 +291,41 @@ else:
         print(f'\nUsing cached JSON vessel: vessel_from_json.kisslinger')
     vessel = Torosurf.loadtxt(VESSEL_FILE, units='cm')
 
-vc0    = vessel.rzslice(0.0, units='m').nodes
-margin = 0.10
-Rlo = vc0[:, 0].min();  Rhi = vc0[:, 0].max()
-Zlo = vc0[:, 1].min();  Zhi = vc0[:, 1].max()
-rmin = Rlo - margin * (Rhi - Rlo);  rmax = Rhi + margin * (Rhi - Rlo)
-zmin = Zlo - margin * (Zhi - Zlo);  zmax = Zhi + margin * (Zhi - Zlo)
-print(f'  Vessel at phi=0°:  R=[{Rlo:.3f}, {Rhi:.3f}] m   Z=[{Zlo:.3f}, {Zhi:.3f}] m')
+# Sample the vessel at 5 evenly-spaced phi planes across the full half-period
+# to get the true 3D vessel envelope (Rmax grows with phi for toroidal vessels).
+_phi_samples = np.linspace(0.0, 180.0 / nfp, 5, endpoint=True)
+_vc_all = np.concatenate([vessel.rzslice(float(p), units='m').nodes for p in _phi_samples])
+vc0     = vessel.rzslice(0.0, units='m').nodes   # kept for the info printout
+Rlo = _vc_all[:, 0].min();  Rhi = _vc_all[:, 0].max()
+Zlo = _vc_all[:, 1].min();  Zhi = _vc_all[:, 1].max()
+# Outboard R and Z: use 2× the vessel envelope max.  Field lines in the outer SOL
+# can make large excursions before hitting the wall; 2× gives generous headroom at
+# negligible extra cost (a few MB of grid memory, ~1 s extra generation time).
+rmax = 2.0 * Rhi
+_zabs = max(abs(Zlo), abs(Zhi))
+zmin  = -2.0 * _zabs
+zmax  =  2.0 * _zabs
+# Inboard R: use the explicit --mgrid-rmin floor (divertor SOL field lines can spiral
+# inside the vessel R_min; 2× doesn't help here since that would give rmin ~ vessel_Rlo
+# which is LARGER than the 0.10 m floor we need for divertor legs).
+rmin = min(Rlo - args.mgrid_margin * (Rhi - Rlo), args.mgrid_rmin)
+# --mgrid-zhalf can still override Z if 2× ever proves insufficient.
+if args.mgrid_zhalf is not None:
+    zmin, zmax = -abs(args.mgrid_zhalf), abs(args.mgrid_zhalf)
+print(f'  Vessel at phi=0°:  R=[{vc0[:,0].min():.3f}, {vc0[:,0].max():.3f}] m   Z=[{vc0[:,1].min():.3f}, {vc0[:,1].max():.3f}] m')
+print(f'  Vessel envelope:   R=[{Rlo:.3f}, {Rhi:.3f}] m   Z=[{Zlo:.3f}, {Zhi:.3f}] m  '
+      f'(phi={", ".join(f"{p:.1f}°" for p in _phi_samples)})')
+print(f'  Mgrid domain:      R=[{rmin:.3f}, {rmax:.3f}] m   Z=[{zmin:.3f}, {zmax:.3f}] m')
 
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 3.  GENERATE MGRID
 # ══════════════════════════════════════════════════════════════════════════════
 
+_rmin_tag  = f'_r{int(args.mgrid_rmin * 100):02d}' if args.mgrid_rmin != 0.10 else ''
+_zhalf_tag = f'_z{int(args.mgrid_zhalf * 100):02d}' if args.mgrid_zhalf is not None else ''
 MGRID_FILE = os.path.join(RUN_DIR,
-                           f'mgrid_nr{args.nr}_nz{args.nz}_nphi{args.nphi_mgrid}.nc')
+                           f'mgrid_nr{args.nr}_nz{args.nz}_nphi{args.nphi_mgrid}_2x{_rmin_tag}{_zhalf_tag}.nc')
 if os.path.exists(MGRID_FILE):
     print(f'\nUsing cached mgrid: {os.path.basename(MGRID_FILE)}')
 else:
@@ -336,7 +405,17 @@ if STRUCTURED:
     # Build the inner boundaries + guiding contours ourselves and skip FLARE's
     # Poincaré/B-spline inner-boundary task (which fails on chaotic configs).  Then
     # base_mesh + flux_tubes + n0_domain run, and FLARE writes the EMC3 inputs.
-    base_phi = 90.0 / nfp          # mid of the stellarator half-period (FLARE base plane)
+    # For stellarator-symmetric designs: build guiding contours at phi=0° (a Z-symmetry
+    # plane) so the base mesh is exactly Z-symmetric and FLARE traces only forward.
+    # This eliminates the Z-asymmetry at the boundary planes that causes MAPP_P IERR=-2.
+    # For non-stellsym designs: midpoint of the full period (= 180/nfp deg), which is
+    # where FLARE places its base mesh (domain 0 → 360/nfp, midpoint = 180/nfp).
+    if stellsym:
+        base_phi = 0.0
+        half_period_deg = 180.0 / nfp    # = 90° for nfp=2
+    else:
+        base_phi = 180.0 / nfp
+        half_period_deg = 360.0 / nfp    # = 180° for nfp=2
     print(f'\nBuilding guiding contours ({args.contours}) at base phi={base_phi:.1f}° ...')
     Rl, Zl  = lcfs_rz_closed(surf, base_phi)
     center  = polygon_centroid(Rl, Zl)
@@ -344,11 +423,13 @@ if STRUCTURED:
     # ── determine the inner boundary (core edge of the SOL mesh) ───────────────
     # Priority: (1) --lcfs-contour FILE   → use the provided contour directly
     #           (2) --contours hint        → extract psi_N=1 from HINT flx_*.nc
+    #           (2) --contours manifold    → manifold-derived (sets both inner + guide)
     #           (3) default lcfs_nested   → homothetic scaling of the simsopt surface
     #
     # With default --inner-frac 0.98 the two inner-boundary curves sit just
     # inside (0.98×) and at (1.00×) the simsopt reference surface, which serves
     # as a proxy for the LCFS core boundary.
+    guide = None  # set in manifold tier; default block below fills it for all other tiers
     if args.lcfs_contour:
         # Tier 3: externally supplied contour (Andrew's manifold code, etc.)
         print(f'  Using supplied LCFS contour: {args.lcfs_contour}')
@@ -384,6 +465,56 @@ if STRUCTURED:
                           n_resample=args.np_mesh, ordered=True),
             (_R_lcfs_ext, _Z_lcfs_ext),
         ]
+    elif args.contours == 'manifold':
+        # Tier 1.5: manifold-derived guiding contours.
+        # Inner boundaries use the simsopt reference surface (same as the default
+        # lcfs_nested tier).  Guiding contours are derived from interior Poincaré
+        # flux surfaces + manifold envelope + mid-SOL (see manifold_contours.py).
+        #
+        # If --manifold-run-dir is given and data already exists there, use it.
+        # Otherwise compute the manifold data on-the-fly (MPI-distributed).
+        _man_dir = (os.path.abspath(args.manifold_run_dir) if args.manifold_run_dir
+                    else os.path.join(REPO_ROOT, 'runs', 'manifolds', config_tag))
+        from preprocessing.manifold_contours import (
+            ensure_manifold_data as _ensure_manifold,
+            manifold_guiding_contours as _mgc,
+        )
+        _ensure_manifold(
+            data, _man_dir,
+            phi_idx=args.manifold_phi_idx,
+            vessel_file=VESSEL_FILE,
+            vessel_units='cm',
+        )
+        _mdata = _mgc(
+            _man_dir,
+            phi_idx=args.manifold_phi_idx,
+            n_points=args.np_mesh,
+            n_inner_surfaces=args.n_inner_surfaces,
+            sol_mid_frac=args.sol_mid_frac,
+            stellsym=stellsym,
+            base_phi_deg=base_phi,
+        )
+        # Inner boundaries at 95% and 100% of the BoozerSurface:
+        #   1st = 5% inside the reference surface (core edge)
+        #   2nd = at the reference surface itself (proxy for the LCFS)
+        # nested_lcfs_contours preserves simsopt's poloidal order (CCW from outboard
+        # midplane).  The Poincaré-derived gc contours use zsym_contour which starts
+        # at theta=-π (inboard midplane, Z=0 exactly).  Applying zsym_contour to the
+        # inner boundaries matches their convention AND guarantees Z=0 at the first/
+        # last node — required by FLARE's up/down symmetry check.
+        from preprocessing.manifold_contours import zsym_contour as _zsym
+        def _inner_boundary(frac):
+            R, Z = nested_lcfs_contours(
+                Rl, Zl, [frac], center=center, n_resample=args.np_mesh)[0]
+            return _zsym(R, Z, args.np_mesh)
+
+        _R_inner1, _Z_inner1 = _inner_boundary(0.95)
+        _R_inner2, _Z_inner2 = _inner_boundary(1.00)
+        inner = [(_R_inner1, _Z_inner1), (_R_inner2, _Z_inner2)]
+        guide = _mdata['gc_contours']
+        print(f'  Manifold guiding contours: {len(guide)} contours from '
+              f'{os.path.basename(os.path.normpath(_man_dir))} '
+              f'(phi_idx={args.manifold_phi_idx})')
     else:
         # Tier 1 / default: homothetic scaling of the simsopt reference surface.
         # inner_frac ≈ 0.98 → just inside the reference surface = approximate LCFS.
@@ -392,36 +523,140 @@ if STRUCTURED:
                                      n_resample=args.np_mesh)
 
     # ── guiding contours: from the reference surface OUTWARD into the SOL ──────
+    # The manifold tier sets `guide` directly above; all other tiers use the
+    # default homothetic scaling of the simsopt reference surface.
     # Fractions > 1.0 scale the simsopt reference surface *outward* from its
     # centroid, giving approximate SOL surfaces.  These are not real flux
     # surfaces but provide sufficient structure for FLARE's interpolating
     # base-mesh generator between the LCFS and the vessel wall.
-    guide_fr = list(np.linspace(1.0, args.sol_outer_frac,
-                                args.n_guiding + 1))[1:]
-    guide = nested_lcfs_contours(Rl, Zl, guide_fr, center=center,
-                                 n_resample=args.np_mesh)
-    print(f'  guiding fractions = {[f"{f:.2f}" for f in guide_fr]}  '
-          f'({len(guide_fr)} SOL layers from ×1.0 to ×{args.sol_outer_frac:.2f})')
+    if guide is None:
+        guide_fr = list(np.linspace(1.0, args.sol_outer_frac,
+                                    args.n_guiding + 1))[1:]
+        guide = nested_lcfs_contours(Rl, Zl, guide_fr, center=center,
+                                     n_resample=args.np_mesh)
+        print(f'  guiding fractions = {[f"{f:.2f}" for f in guide_fr]}  '
+              f'({len(guide_fr)} SOL layers from ×1.0 to ×{args.sol_outer_frac:.2f})')
 
-    write_inner_boundaries(GEO_DIR, inner[0], inner[1])
-    gc_list  = write_guiding_contours(GEO_DIR, guide)
+    # ── n_blocks: auto-detect from manifold phi planes, or honour --n-blocks ──
+    if args.n_blocks is not None:
+        n_blocks = args.n_blocks
+    elif args.contours == 'manifold':
+        from preprocessing.manifold_contours import load_manifold_phis as _load_phis
+        _all_phis = _load_phis(_man_dir)
+        # Count planes strictly inside [0, half_period) — the symmetry boundary at
+        # half_period itself is not a block base phi, so exclude it.
+        n_blocks = max(1, int(np.sum(_all_phis < half_period_deg - 1e-3)))
+        if n_blocks > 1:
+            print(f'  [multi-block] auto-detected {n_blocks} blocks '
+                  f'({half_period_deg / n_blocks:.2f}°/block) '
+                  f'from {len(_all_phis)} phi planes')
+    else:
+        n_blocks = 1
+
+    tsize_deg = half_period_deg / n_blocks   # toroidal extent per block [deg]
     n_layers = len(guide)
-    print(f'  guiding_contour = {gc_list}  ({n_layers} radial layers, '
-          f'nr/layer={args.nr_layer})')
-
     nr_lines = '\n'.join(f'nr({i}) = {args.nr_layer}' for i in range(n_layers))
+
+    # ── write inner boundaries + guiding contours, one set per block ──────────
+    # Block 0 is at base_phi (0° for stellsym=True) — use the already-computed
+    # inner/guide and apply zsym (the phi=0° plane is Z-symmetric by construction).
+    # Blocks 1..N-1 are at blk_i × tsize_deg; BoozerSurface cross-sections are
+    # re-evaluated at each phi, and manifold contours are derived from the matching
+    # phi plane in the Poincaré data.  Off-symmetry planes are NOT zsym'd.
+    gc_per_block = {}   # blk_i → "gc_blk{i}_1.dat, …" (manifold multi-block only)
+    gc_shared    = None  # used when all blocks fall back to a single set (non-manifold)
+
+    for blk_i in range(n_blocks):
+        if blk_i == 0:
+            inner_blk = inner
+            guide_blk = guide
+        else:
+            blk_phi   = blk_i * tsize_deg
+            Rl_blk, Zl_blk = lcfs_rz_closed(surf, blk_phi)
+            center_blk     = polygon_centroid(Rl_blk, Zl_blk)
+
+            if args.contours == 'manifold':
+                from preprocessing.manifold_contours import zsym_contour as _zsym_blk
+                def _ib_blk(frac, _R=Rl_blk, _Z=Zl_blk, _c=center_blk):
+                    R, Z = nested_lcfs_contours(_R, _Z, [frac], center=_c,
+                                                n_resample=args.np_mesh)[0]
+                    return R, Z   # no zsym — off-symmetry plane
+                inner_blk = [_ib_blk(0.95), _ib_blk(1.00)]
+                _mdata_blk = _mgc(
+                    _man_dir, phi_idx=0,
+                    n_points=args.np_mesh,
+                    n_inner_surfaces=args.n_inner_surfaces,
+                    sol_mid_frac=args.sol_mid_frac,
+                    stellsym=stellsym,
+                    base_phi_deg=blk_phi,   # _resolve_phi_idx picks nearest plane
+                    apply_zsym=False,       # off-axis phi is NOT a Z-symmetry plane
+                )
+                guide_blk = _mdata_blk['gc_contours']
+            else:
+                inner_fr  = [args.inner_frac, args.inner_frac + 0.02]
+                inner_blk = nested_lcfs_contours(Rl_blk, Zl_blk, inner_fr,
+                                                 center=center_blk,
+                                                 n_resample=args.np_mesh)
+                guide_blk = None  # re-uses shared guiding contours below
+
+        write_inner_boundaries(GEO_DIR, inner_blk[0], inner_blk[1], block_idx=blk_i)
+
+        if guide_blk is not None:
+            prefix = f"gc_blk{blk_i}_" if n_blocks > 1 else "gc"
+            gc_per_block[blk_i] = write_guiding_contours(GEO_DIR, guide_blk, prefix=prefix)
+
+    # For non-manifold tiers or when all blocks share the same guide:
+    if not gc_per_block:
+        gc_shared = write_guiding_contours(GEO_DIR, guide)
+
+    # Print summary
+    if n_blocks == 1:
+        _gc_str = gc_per_block.get(0, gc_shared)
+        print(f'  guiding_contour = {_gc_str}  ({n_layers} radial layers, '
+              f'nr/layer={args.nr_layer})')
+    else:
+        _mode = 'per-block' if gc_per_block else 'shared'
+        print(f'  {n_blocks} blocks × {n_layers} guiding contours ({_mode}), '
+              f'nr/layer={args.nr_layer}')
+
+    # ── build mmesh namelist ───────────────────────────────────────────────────
+    # updown_symmetry = -1: force FLARE's base mesh to the FIRST phi plane (phi=0°,
+    # it_base=0).  At phi=0° the guiding contours are Z-symmetric by construction,
+    # so the base mesh is exactly Z-symmetric and field lines are traced only forward
+    # to phi=90°.  This keeps the phi=90° boundary plane Z-symmetric and prevents
+    # MAPP_P IERR=-2.  (Setting updown_symmetry≠0 also implicitly enables
+    # stellarator_symmetry=.true. inside FLARE.)
+    updown_sym_line = 'updown_symmetry = -1\n' if stellsym else ''
+
+    if n_blocks == 1:
+        _gc_line = f'guiding_contour = "{gc_per_block.get(0, gc_shared)}"\n'
+        blocks_section = f'blocks = 1\n{_gc_line}'
+    else:
+        # Per-block: guiding_contour(i) for manifold; shared fallback via index -1
+        # for other tiers.  tblock(i)%it_base = 0 puts each block's base mesh at
+        # the START of the block (phi = i × tsize), aligning with manifold phi planes.
+        if gc_shared is not None:
+            _gc_lines = f'guiding_contour = "{gc_shared}"\n'
+        else:
+            _gc_lines = ''.join(
+                f'guiding_contour({i}) = "{gc_per_block[i]}"\n'
+                for i in range(n_blocks) if i in gc_per_block
+            )
+        _tb_lines = ''.join(f'tblock({i})%it_base = 0\n' for i in range(n_blocks))
+        blocks_section = f'blocks = {n_blocks}\n{_gc_lines}{_tb_lines}'
+
     mmesh_params = (
         '&MmeshParameters\n'
         'layout = "generic"\n'
         f'symmetry = {nfp}\n'
         f'stellarator_symmetry = {stellsym_str}\n'
-        'blocks = 1\n'
+        f'{updown_sym_line}'
+        f'{blocks_section}'
         'pcoordinates = "cylindrical"\n'
         'phi0 = 0.0\n'
         f'np = {args.np_mesh}\n'
         f'nt = {args.nt}\n'
         f'{nr_lines}\n'
-        f'guiding_contour = "{gc_list}"\n'
         'qmesh_generator = "INTERPOLATE"\n'
         # plasma-only first target: skip EIRENE core/vacuum neutral domains (their
         # field-line tracing needs a true O-point axis / finer mgrid — a follow-on).
@@ -439,6 +674,14 @@ if STRUCTURED:
     if not os.path.exists(GRID3D_FILE):
         raise RuntimeError('structured mesh generation did not produce grid3D.dat')
     print('  structured mesh + EMC3 inputs written by FLARE.')
+
+    # Safety pass: enforce exact Z-symmetry at the toroidal boundary planes.
+    # Residual asymmetries (even with updown_symmetry=-1) can cause MAPP_P IERR=-2.
+    _patch_script = os.path.join(SCRIPT_DIR, 'patch_grid3d_symmetry.py')
+    if os.path.exists(_patch_script):
+        print('  Symmetrising boundary planes in grid3D.dat ...')
+        subprocess.run([sys.executable, _patch_script,
+                        '--geometry-dir', GEO_DIR, '--no-backup'], check=True)
 
 else:
     # ── legacy unstructured SOL mesh → mmesh.nc (converted below) ──────────────────
@@ -615,15 +858,17 @@ nsym_emc3 = _nsymmetry(nfp, stellsym)
 # ── .geometry metadata ────────────────────────────────────────────────────────
 # FLARE-native writes bfield.dat; the legacy converter writes BFIELD_STRENGTH.
 BFIELD_NAME = 'bfield.dat' if FLARE_NATIVE else 'BFIELD_STRENGTH'
-dot_geo = os.path.join(GEO_DIR, '.geometry')
-with open(dot_geo, 'w') as f:
-    f.write('[geometry]\n\n')
-    f.write('layout: input.geo\n')
-    f.write('grid3d: grid3D.dat\n')
-    f.write(f'bfield: {BFIELD_NAME}\n')
-    f.write('plates: PLATES_MAG\n')
-    f.write('n0g: input.n0g\n')
-print(f'  Wrote .geometry')
+# Use absolute paths so the file can be read from any working directory or
+# via a symlink (eelab resolves paths relative to the file location, not CWD).
+for dot_geo in [os.path.join(GEO_DIR, '.geometry'), os.path.join(RUN_DIR, '.geometry')]:
+    with open(dot_geo, 'w') as f:
+        f.write('[geometry]\n\n')
+        f.write(f'layout: {GEO_DIR}/input.geo\n')
+        f.write(f'grid3d: {GEO_DIR}/grid3D.dat\n')
+        f.write(f'bfield: {GEO_DIR}/{BFIELD_NAME}\n')
+        f.write(f'plates: {GEO_DIR}/PLATES_MAG\n')
+        f.write(f'n0g:    {GEO_DIR}/input.n0g\n')
+print(f'  Wrote .geometry (geometry/ and run root)')
 
 # ── ADD_SF_N0 (empty additional surfaces file) ─────────────────────────────
 add_sf_path = os.path.join(GEO_DIR, 'ADD_SF_N0')
@@ -1091,12 +1336,14 @@ shutil.copy(add_sf_path, os.path.join(SIM_DIR, 'ADD_SF_N0'))
 sbatch_path = os.path.join(RUN_DIR, 'run_emc3_eirene.sbatch')
 sbatch_content = textwrap.dedent(f"""\
     #!/bin/bash
-    #SBATCH --job-name=emc3_{config_tag[:12]}
+    #SBATCH --job-name=emc3e_{config_tag[:12]}
     #SBATCH --output={LOG_DIR}/run_%j.out
     #SBATCH --error={LOG_DIR}/run_%j.err
     #SBATCH --chdir={SIM_DIR}
     #SBATCH --partition=compute
+    #SBATCH --nodes=1
     #SBATCH --ntasks={args.ntasks}
+    #SBATCH --mem={args.sim_mem}
     #SBATCH --time={args.time}
 
     source {CONDA_SH}
@@ -1108,13 +1355,13 @@ sbatch_content = textwrap.dedent(f"""\
     echo "Run directory : {RUN_DIR}"
     echo "Geometry dir  : {GEO_DIR}"
     echo "Simulation dir: {SIM_DIR}"
-    echo "MPI tasks     : {args.ntasks}"
+    echo "MPI tasks     : {args.ntasks}   MEM: {args.sim_mem}"
     echo "Started       : $(date)"
 
     # --- create fort.N symlinks expected by emc3_eirene ---
-    # geometry files (read directly by filename)
+    # geometry files (read directly by filename from CWD=sim/)
     ln -sfn {GEO_DIR}/grid3D.dat       GRID_3D_DATA
-    ln -sfn {GEO_DIR}/{BFIELD_NAME}  BFIELD_STRENGTH
+    ln -sfn {GEO_DIR}/{BFIELD_NAME}    BFIELD_STRENGTH
     ln -sfn {GEO_DIR}/PLATES_MAG       PLATES_MAG
     # geometry layout and input files via fort.N
     ln -sfn {GEO_DIR}/input.geo        fort.1
@@ -1129,6 +1376,15 @@ sbatch_content = textwrap.dedent(f"""\
 
     status=$?
     echo "Finished: $(date)  exit=$status"
+
+    # expose outputs at run-root level so eelab Simulation(run_dir) finds them
+    if [ $status -eq 0 ]; then
+        ln -sfn {SIM_DIR}/EMC3_OUTPUT   {RUN_DIR}/EMC3_OUTPUT   2>/dev/null || true
+        ln -sfn {SIM_DIR}/EIRENE_OUTPUT {RUN_DIR}/EIRENE_OUTPUT 2>/dev/null || true
+        ln -sfn {SIM_DIR}/input.par     {RUN_DIR}/input.par     2>/dev/null || true
+        echo "eelab symlinks created at run root."
+    fi
+
     exit $status
     """)
 

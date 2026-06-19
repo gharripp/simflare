@@ -15,6 +15,7 @@ def plot_strike_points_2d(
     phi_edges: np.ndarray,
     theta_edges: np.ndarray,
     title: str = '',
+    cmap: str = 'plasma',
     out_path: str | Path | None = None,
 ) -> plt.Figure:
     """Two-panel 2D view in (toroidal, poloidal) angle.
@@ -36,7 +37,7 @@ def plot_strike_points_2d(
     axL.legend(fontsize=8, markerscale=20)
 
     pcm = axR.pcolormesh(phi_edges, theta_edges, density_cells,
-                         cmap='hot', shading='flat')
+                         cmap=cmap, shading='flat')
     axR.set_xlabel('Toroidal angle [deg]')
     axR.set_ylabel('Poloidal angle [deg]')
     axR.set_title('Strike-point density')
@@ -55,7 +56,7 @@ def plot_strike_density_3d(
     wall: dict[str, np.ndarray],
     density_cells: np.ndarray,
     title: str = '',
-    cmap: str = 'hot',
+    cmap: str = 'plasma',
     out_path: str | Path | None = None,
     elev: float = 25.0,
     azim: float = -60.0,

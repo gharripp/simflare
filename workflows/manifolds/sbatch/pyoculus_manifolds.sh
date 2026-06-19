@@ -1,12 +1,12 @@
 #!/bin/bash
 # ══════════════════════════════════════════════════════════════════════════════
 # pyoculus_manifolds.sh (LEGACY/simple) — submit the pyoculus eigenvector-leg job
-# for one design, SLURM logs co-located in runs/pyoculus/<config>/. Kept for
+# for one design, SLURM logs co-located in runs/manifolds/<config>/. Kept for
 # comparison; for the rigorous engine use manifolds.sh (mk_manifolds/plot_manifolds).
 #
 # Usage (from repo root) — JSON is REQUIRED:
 #   JSON=/data/common/raffael.wendlinger/data/pf_star_flake/design_tmp.json \
-#       bash workflows/pyoculus/sbatch/pyoculus_manifolds.sh
+#       bash workflows/manifolds/sbatch/pyoculus_manifolds.sh
 #
 # Common overrides (env vars): VESSEL=json  N_PHI=9  N_SURF=12  R_EXTEND=1.6
 #   MAN_EPS=1e-3  MAN_NINT=7  MAN_NEPS=30
@@ -21,7 +21,7 @@ if [[ -z "${JSON:-}" || ! -f "${JSON}" ]]; then
 fi
 
 CONFIG_TAG=$(basename "$(dirname "${JSON}")")
-RUN_DIR="/data/common/raffael.wendlinger/simflare/runs/pyoculus/${CONFIG_TAG}"
+RUN_DIR="/data/common/raffael.wendlinger/simflare/runs/manifolds/${CONFIG_TAG}"
 mkdir -p "${RUN_DIR}"
 
 export JSON VESSEL="${VESSEL:-extended}"
@@ -31,7 +31,7 @@ export MAN_EPS="${MAN_EPS:-1e-3}" MAN_NINT="${MAN_NINT:-12}" MAN_NEPS="${MAN_NEP
 JID=$(sbatch --parsable \
     --output="${RUN_DIR}/slurm_%j.out" \
     --error="${RUN_DIR}/slurm_%j.err" \
-    workflows/pyoculus/sbatch/pyoculus_manifolds.sbatch)
+    workflows/manifolds/sbatch/pyoculus_manifolds.sbatch)
 
 echo "Submitted pyoculus_legs job ${JID}"
 echo "  config:  ${CONFIG_TAG}"

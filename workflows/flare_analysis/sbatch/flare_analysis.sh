@@ -2,13 +2,14 @@
 # ══════════════════════════════════════════════════════════════════════════════
 # flare_analysis.sh — submit the full FLARE analysis bundle for one design.
 #
-# Pipeline (all into ONE timestamped run dir):
+# Pipeline (all into ONE run dir):
 #   0. fa_setup        generate the shared mgrid (+ vessel file) once
 #   1. fa_poincare     3×3 Poincaré sections          (depends on setup)
 #   2. fa_trace        3D field-line traces           (depends on setup)
 #   3. fa_diffusion    field-line diffusion curves     (depends on setup)
 #   4. fa_strike       strike points + density (2D/3D) (depends on setup)
-#   5. connection_length 3×3 Lc grid  (reuses workflows/connection_length, independent)
+#   5. fa_manifolds    X-point invariant-manifold 3×3  (MPI, independent of setup)
+#   6. connection_length 3×3 Lc grid  (reuses workflows/connection_length, independent)
 #
 # Usage (from repo root) — JSON is REQUIRED, no default:
 #   JSON=/data/common/raffael.wendlinger/data/star_flake/star_flake.json \
@@ -17,7 +18,8 @@
 # Common overrides:
 #   VESSEL=json           # extract vessel from the design SDF (else: extended)
 #   NR=256 NZ=256      # mgrid resolution
-#   STEPS="poincare strike"   # run only a subset (default: all five)
+#   STEPS="manifolds poincare"   # run only a subset (default: all six)
+#   MAN_NTASKS=30 MANIFOLD_NSEEDS=30   # manifold MPI width / seed density
 # ══════════════════════════════════════════════════════════════════════════════
 
 set -euo pipefail
@@ -37,7 +39,7 @@ export VESSEL="${VESSEL:-json}"
 export NR="${NR:-128}"
 export NZ="${NZ:-128}"
 export NPHI="${NPHI:-64}"
-STEPS="${STEPS:-poincare trace diffusion strike lc}"
+STEPS="${STEPS:-manifolds poincare trace diffusion strike lc}"
 
 CONFIG_TAG=$(basename "$(dirname "${JSON}")")
 # append the vessel name (e.g. "_origami") so variants don't collide; 'json'
@@ -88,7 +90,24 @@ submit_dep() {   # $1 = step tag, $2 = sbatch file
 [[ " ${STEPS} " == *" diffusion "* ]] && submit_dep diffusion "${SB}/fa_diffusion.sbatch"
 [[ " ${STEPS} " == *" strike "*    ]] && submit_dep strike    "${SB}/fa_strike.sbatch"
 
-# ── 5. connection-length 3×3 (reuse existing pipeline; independent of setup) ──
+# ── 5. X-point manifolds 3×3 (MPI; pyoculus-based, independent of setup) ──────
+# Skip designs whose archive has no X-point (nothing to trace).
+INCOMPATIBLE_RE='(^|/)(star_flake|star_flake_pre)(/|$)'
+if [[ " ${STEPS} " == *" manifolds "* ]]; then
+    if [[ "${JSON}" =~ ${INCOMPATIBLE_RE} ]]; then
+        echo "  [skip] manifolds: design has no X-point (${CONFIG_TAG})"
+    else
+        mkdir -p "${RUN_DIR}/manifolds"
+        MAN_JOB=$(sbatch --parsable \
+            --ntasks="${MAN_NTASKS:-16}" \
+            --output="${LOG_DIR}/slurm_manifolds_%j.out" \
+            --error="${LOG_DIR}/slurm_manifolds_%j.err" \
+            "${SB}/fa_manifolds.sbatch")
+        echo "  [+] manifolds    job ${MAN_JOB}  (MPI, independent)"
+    fi
+fi
+
+# ── 6. connection-length 3×3 (reuse existing pipeline; independent of setup) ──
 if [[ " ${STEPS} " == *" lc "* ]]; then
     export LC_JSON="${JSON}"
     export LC_VESSEL="${VESSEL}"
@@ -104,12 +123,13 @@ if [[ " ${STEPS} " == *" lc "* ]]; then
         --output="${LC_OUTDIR}/logs/slurm_plot_%j.out" \
         --error="${LC_OUTDIR}/logs/slurm_plot_%j.err" \
         workflows/connection_length/sbatch/lc_3x3_plot.sbatch)
-    echo "  [5] lc compute   job ${LC_COMPUTE} (array)"
+    echo "  [6] lc compute   job ${LC_COMPUTE} (array)"
     echo "      lc plot      job ${LC_PLOT}     (after ${LC_COMPUTE})"
 fi
 
 echo ""
 echo "Outputs will land in: ${RUN_DIR}/"
+echo "  manifolds/manifolds_3x3.png"
 echo "  poincare/poincare_3x3.png"
 echo "  fieldline_trace/fieldline_trace_3d.png , fieldline_trace_rz.png"
 echo "  diffusion/fieldline_diffusion.png"

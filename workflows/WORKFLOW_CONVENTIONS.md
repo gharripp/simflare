@@ -2,7 +2,7 @@
 
 A reference for building new analysis pipelines so they match the existing ones
 (`connection_length`, `emc3_lite`, `emc3_eirene`, `firefly_analysis`,
-`flare_analysis`, `heat_flux`, `hint`, `pyoculus`, `various`).
+`flare_analysis`, `heat_flux`, `hint`, `manifolds`, `various`).
 
 Read this before adding a workflow, then copy the closest existing one and adapt.
 
@@ -65,7 +65,7 @@ JSON=.../design.json VESSEL=extended NR=256 NZ=256 STEPS="poincare strike" \
 ### Naming the env vars
 - **Plain names** (`JSON`, `VESSEL`, `NR`, `NZ`, `NPHI`, `STEPS`) for self-contained
   bundles — this is the **current preferred style** (`emc3_lite`, `firefly_analysis`,
-  `flare_analysis`, `pyoculus`).
+  `flare_analysis`, `manifolds`).
 - **Prefixed names** (`LC_*`, `HF_*`) for older array pipelines whose `.sbatch`
   files might be submitted standalone and must not collide with a parent's vars
   (`connection_length` → `LC_`, `heat_flux` → `HF_`). When a parent reuses such a

@@ -102,7 +102,7 @@ echo ""
 
 # ── job 1: compute ────────────────────────────────────────────────────────────
 COMPUTE_JID=$(sbatch --parsable \
-    --job-name=emc3_compute \
+    --job-name=emc3l_compute \
     --output=${RUN_LOG_DIR}/01_compute_%j.out \
     --error=${RUN_LOG_DIR}/01_compute_%j.err \
     --chdir=${REPO_ROOT} \
@@ -130,7 +130,7 @@ if [[ " ${STEPS} " == *" lc "* ]]; then
 LC_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
     --kill-on-invalid-dep=yes \
-    --job-name=emc3_lc3x3 \
+    --job-name=emc3l_lc3x3 \
     --output=${RUN_LOG_DIR}/02_lc3x3_%j.out \
     --error=${RUN_LOG_DIR}/02_lc3x3_%j.err \
     --chdir=${REPO_ROOT} \
@@ -155,7 +155,7 @@ if [[ " ${STEPS} " == *" heatflux "* ]]; then
 HF_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
     --kill-on-invalid-dep=yes \
-    --job-name=emc3_hf \
+    --job-name=emc3l_hf \
     --output=${RUN_LOG_DIR}/03_heatflux_%j.out \
     --error=${RUN_LOG_DIR}/03_heatflux_%j.err \
     --chdir=${REPO_ROOT} \
@@ -179,7 +179,7 @@ if [[ " ${STEPS} " == *" mesh "* ]]; then
 MESH_JID=$(sbatch --parsable \
     --dependency=afterok:${COMPUTE_JID} \
     --kill-on-invalid-dep=yes \
-    --job-name=emc3_mesh3x3 \
+    --job-name=emc3l_mesh3x3 \
     --output=${RUN_LOG_DIR}/04_mesh3x3_%j.out \
     --error=${RUN_LOG_DIR}/04_mesh3x3_%j.err \
     --chdir=${REPO_ROOT} \

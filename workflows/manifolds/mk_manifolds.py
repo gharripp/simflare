@@ -393,6 +393,7 @@ boozer_surface = boozer_surfaces[0]
 PHI_MAX = 0.25 if boozer_surface.surface.stellsym else 0.5
 NPHI = 9   # fixed: plot_manifolds.py renders a 3x3 grid and indexes 9 phi panels
 PHIS = np.linspace(0, PHI_MAX, NPHI)   # panel grid, phi/2pi
+PHIS[0] = PHIS[0] + 1e-10              # Andrew's fix: avoid recording a plane at exactly phi=0
 PHIS_RAD = PHIS * 2 * np.pi            # radians, for compute_fieldlines
 # SN is non-stellsym, so the "bottom" X-point is NOT the Z-mirror of the top:
 # only trace/record the top X-point (the mirror-based bottom would be wrong).
@@ -479,11 +480,29 @@ MAX_GENERATIONS = int(os.environ.get("MANIFOLD_MAX_GENERATIONS", 100))      # ca
 TMAX_FL = float(os.environ.get("MANIFOLD_TMAX_FL", 2e5))
 
 
+def _as_hits2d(h):
+    """Normalize one seed's hits to a 2-D (n,5) array, or None. A seed with a
+    single crossing comes back 1-D and one with none can be empty; indexing
+    h[:,1] on those raises IndexError (the phi=0 nudge changes which seeds end up
+    with a single crossing, so this must be robust)."""
+    h = np.asarray(h)
+    if h.ndim == 1:
+        if h.size < 5:
+            return None
+        h = h[None, :]
+    if h.shape[1] < 5:
+        return None
+    return h
+
+
 def _phi_plane_rows(hits, i, ids=None):
     """[seed_id, x, y, z] rows for every seed's hits in phi-plane i. ids maps
     seed index -> id label (default: the seed index itself)."""
     blocks = []
     for j, h in enumerate(hits):
+        h = _as_hits2d(h)
+        if h is None:
+            continue
         sel = h[h[:, 1] == i]
         if sel.size:
             sid = j if ids is None else ids[j]
@@ -501,6 +520,9 @@ def _phi_plane_rows_s(hits, i, ids, base_s):
     their position along the manifold, no longer fold the curve back on itself."""
     blocks = []
     for j, h in enumerate(hits):
+        h = _as_hits2d(h)
+        if h is None:
+            continue
         sel = h[h[:, 1] == i]
         if sel.size:
             s = base_s[j] + np.arange(sel.shape[0])
@@ -567,6 +589,9 @@ def grow_manifold(signed_bfield, R0, Z0, t_seed):
         # Seeds that did not complete a full transit (< 2 crossings) are dropped.
         nR, nZ, nid, nbase = [], [], [], []
         for j, h in enumerate(hits):
+            h = _as_hits2d(h)
+            if h is None:
+                continue
             p0 = h[h[:, 1] == 0]
             if p0.shape[0] >= 2:
                 nR.append(np.hypot(p0[-1, 2], p0[-1, 3])); nZ.append(p0[-1, 4])
@@ -586,7 +611,7 @@ def trace_fieldlines(bfield, g0, res):
     # Seeds in the fundamental interval along each eigendirection. More seeds =>
     # denser sampling ALONG the manifold (smoother line / less blobby), at the
     # cost of more field-line traces. Env-overridable (default 10, as Andrew set).
-    nmanif = int(os.environ.get("MANIFOLD_NSEEDS", 10))
+    nmanif = int(os.environ.get("MANIFOLD_NSEEDS", 30))
     nmanif_hyper = int(os.environ.get("MANIFOLD_NSEEDS_HYPER", nmanif))   # hyperbolic fundamental domain
     R_xp = np.sqrt(g0[0]**2 + g0[1]**2)
     dirs = [] if res['directions'] is None else res['directions']

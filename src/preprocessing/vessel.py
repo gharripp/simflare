@@ -193,13 +193,13 @@ def _cylindrical_phi_slices_from_sdf(sdf, target_degs, n_points, n_phi_sample):
 def vessel_kisslinger_from_json(data, out_path, n_phi_slice=181, n_theta=500,
                                 n_phi_sample=3600):
     """
-    Slice a PillPipeSDF from loaded simsopt data and write a Kisslinger vessel file.
+    Extract the vessel SDF from loaded simsopt data and write a Kisslinger vessel file.
 
-    The written contours are true intersections with planes of constant
-    cylindrical toroidal angle phi = atan2(y, x).  This matters for the
-    PillPipeSDF because its surface parameter phi_norm follows the stadium-like
-    centreline and is not identical to cylindrical phi away from the symmetry
-    planes.
+    Supports all vessel SDF types embedded in simsopt design JSONs:
+    - PillPipeSDF: exact cylindrical-phi surface slicing via gamma() — required because
+      the surface-param phi ≠ cylindrical phi away from symmetry planes.
+    - TorusSDF, RennaissanceSDF, VariableOrigamiTorusSDF: marching-squares on the SDF
+      grid at each phi slice via sdf.eval().
 
     Parameters
     ----------
@@ -213,41 +213,29 @@ def vessel_kisslinger_from_json(data, out_path, n_phi_slice=181, n_theta=500,
         Poloidal points per slice (default 500, matches standard vessel files).
     n_phi_sample : int
         Dense phi sampling used to triangulate the PillPipeSDF surface before
-        slicing (default 3600).
+        slicing (default 3600). Only used for PillPipeSDF.
     """
-    try:
-        from star_lite_design.utils.pillpipevessel import PillPipeSDF
-    except ImportError as exc:
-        raise ImportError(
-            'star_lite_design is not available — cannot extract vessel from JSON. '
-            'Use --vessel <name> to specify a boundary file instead.'
-        ) from exc
-
-    # find first PillPipeSDF anywhere in the loaded object tree
-    sdf = None
-
-    def _find(obj):
-        nonlocal sdf
-        if sdf is not None:
-            return
-        if isinstance(obj, PillPipeSDF):
-            sdf = obj
-        elif isinstance(obj, (list, tuple)):
-            for item in obj:
-                _find(item)
-
-    _find(data)
-
+    sdf = find_vessel_sdf(data)
     if sdf is None:
         raise ValueError(
-            'No PillPipeSDF found in the JSON. '
-            'Use --vessel <name> to specify a vessel boundary file.'
+            'No vessel SDF found in the JSON '
+            f'(looked for: {", ".join(sorted(_SDF_CLASSES))}). '
+            'Use --vessel <path> to specify a vessel boundary file.'
         )
 
     target_degs = np.linspace(0.0, 90.0, n_phi_slice)
-    contours = _cylindrical_phi_slices_from_sdf(
-        sdf, target_degs, n_points=n_theta, n_phi_sample=n_phi_sample
-    )
+    cls = type(sdf).__name__
+
+    if cls == 'PillPipeSDF':
+        contours = _cylindrical_phi_slices_from_sdf(
+            sdf, target_degs, n_points=n_theta, n_phi_sample=n_phi_sample
+        )
+    else:
+        print(f'  Sampling {cls} vessel via marching-squares ...')
+        contours = []
+        for phi_deg in target_degs:
+            rz = sdf_rzcontour(sdf, phi_deg, grid_res=512)
+            contours.append(_resample_closed_rz(rz, n_theta))
 
     out_abs  = os.path.abspath(out_path)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)

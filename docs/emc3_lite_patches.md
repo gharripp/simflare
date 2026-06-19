@@ -249,6 +249,108 @@ Rebuild with `bash ext/emc3_lite/build.sh`, then re-run the Lc 3×3 step.
 
 ---
 
+## Patch 5 — `REFERENCE.f`: up/down (stellarator) symmetry detection
+
+**File patched**: `ext/emc3_lite/Source/REFERENCE.f`
+
+Ported from Georg Harrer's `emc3_lite_symfix`. The `OPEN_REFERENCE` block that flags
+up/down-symmetric toroidal reference slices (`SYM_RF(K)=2`) was commented out in our
+tree; it is now active:
+
+```fortran
+      IF( UP_DOWN/=2) THEN
+        DO K=1,NT_RF
+        do J=0,(NP_RF-1)/2
+        if( ZF(1,J,K)/=-ZF(1,NP_RF-1-J,K) ) EXIT
+        enddo
+        iF( J>(NP_RF-1)/2 ) SYM_RF(K)=2 ! up/down symmetric
+        ENDDO
+      ENDIF
+```
+
+`SYM_RF` drives **mesh generation**: `mesh_2d.f` uses it for the poloidal `MIRROR`
+flag (`MIRROR = NPOLO+1==2*NP_RF .or. (NPOLO==NP_RF .and. SYM_RF(KREF)==2)`), and
+`mesh_3d.f` uses `SYM_RF(J)==2` to apply the symmetric-boundary node treatment at the
+first/last toroidal plane. Without this detection, stellarator-symmetric reference
+slices are not recognised and the half-period mesh is built incorrectly.
+
+## Patch 6 — `MONTE_CARLO.f`: mapping-loss / inaccessible-domain diagnostics
+
+**File patched**: `ext/emc3_lite/Source/MONTE_CARLO.f`
+
+Ported from `emc3_lite_symfix`. Two `write` statements log every particle that dies as
+a mapping loss (`CASE(-2)`) or in an inaccessible domain (`CASE(-4)`):
+
+```fortran
+      CASE(-2) ! MAPPING LOSS
+        ESCAPE(2) = ESCAPE(2) + WEIGHT
+        write(97,'(I3,3I6,1pE12.4)') NZ0,JR0,JP0,JT0,WEIGHT
+        EXIT MONTE_CARLO
+      CASE(-4) ! inaccessible domain
+        ESCAPE(4) = ESCAPE(4) + WEIGHT
+        write(98,'(I3,3I6,1pE12.4)') NZ0,JR0,JP0,JT0,WEIGHT
+        EXIT MONTE_CARLO
+```
+
+Units 97/98 are not `OPEN`ed, so gfortran auto-creates `fort.97` / `fort.98` in the
+run CWD listing the `(zone, JR, JP, JT, weight)` of each lost cell. This instruments
+exactly the 60–99 % mapping loss that the external-grid pipeline (below) fixes.
+
+---
+
+## External ("Bob") field-aligned grid pipeline
+
+The above symfix binary is also the tracer for a new **mesh-generation path** that
+replaces EMC3-Lite's internal basemesh (thin flux band + ×1000 wall extrapolation) with
+a **vessel-filling, multi-zone, field-aligned grid** (Bob Davies' constructor). In
+strongly-shaped configs the internal mesh culls manifold lobes and DEPO particles die at
+every toroidal BC crossing (60–99 % mapping loss); the external grid drops this to
+~0.015 %.
+
+| Component | Location |
+|-----------|----------|
+| Vendored Bob grid library (f2py `bingo` tracer + `py_codes_shared` + `starlite_for_georg/mesh3d_constructor.py`) | `ext/emc3_bobshelp/` — build the tracer with `bash ext/emc3_bobshelp/build.sh` (needs `meson`+`ninja` in `emsimflare`) |
+| Pipeline driver (probe → mesh → run), per-design `CONFIGS` table | `workflows/emc3_lite/emc3_lite_bobgrid.py` |
+| SLURM launcher + job | `workflows/emc3_lite/sbatch/bobgrid.sh`, `bobgrid_compute.sbatch` |
+| Multi-zone `GRID_3D.txt` reader (`read_grid_3d`) | `workflows/emc3_lite/emc3_lite_mesh_3x3.py` (backward compatible with the single-zone internal writer) |
+
+Adapted from Georg's `threex_bobgrid.py`: paths repointed to the vendored tree and my
+symfix binary; the hardwired 3X-points config replaced by a per-design table; `nfp`,
+field period and zone geometry derived from the config.
+
+### Stellarator symmetry (`nfp` / `stellsym`)
+
+Each config carries a `json` path; `nfp` and `stellsym` are read from the design JSON
+(`read_nfp_stellsym`, precedence CLI `--nfp`/`--stellsym`/`--no-stellsym` > JSON > config).
+The **toroidal mesh span and the toroidal end-boundary-conditions both follow `stellsym`**:
+
+| `stellsym` | mesh span | end-zone BC | EMC3 fills the period by |
+|---|---|---|---|
+| `True`  | half field period `[0, 180/nfp]` | `-3` (reflecting symmetry plane) | up/down reflection + periodicity |
+| `False` | full field period `[0, 360/nfp]` | `3` (periodic seam) | periodicity only |
+
+`zone_geometry(span)` tiles whichever span applies with fixed 15° one-sided traces
+(stellsym nfp=2 → Bob's exact 4-zone `0,30,60,90`; non-stellsym nfp=2 → 7 zones to 180).
+Two constructor hooks make the full period work: `Mesh3d.write_mesh_to_file` is forced to
+`stellarator_symmetry=STELLSYM` (so the end BCs are `3`, not the hardcoded `-3`), and
+`get_surface_selected_phi` is matched circularly mod the field period (so the boundary
+seed at `360/nfp ≡ 0` reuses the phi=0 contour — the periodic seam). The 3×3 mesh plot
+(`emc3_lite_mesh_3x3.py`) needs no symmetry flag: it takes its phi slices from the grid's
+own planes, so half- and full-period grids both render correctly.
+
+Run (from repo root) — JSON-driven, same idiom as the other workflows. The launcher
+generates the `.gou` + vessel from the design JSON (via the EMC3-Lite field prep,
+`emc3_lite_designA_test.py --no-run`), then runs the bobgrid stages:
+```bash
+JSON=/data/.../design.json bash workflows/emc3_lite/sbatch/bobgrid.sh
+# options: VESSEL=json|<stem>|<path>  STAGE=probe|mesh|run|all  NR/NZ/NF  PROBE_RMIN/RMAX
+#          EXTRA="--no-stellsym --nrad 81 --npol 600"
+```
+`nfp`/`stellsym` are read from the JSON. (The Python `emc3_lite_bobgrid.py` still accepts
+explicit `--json/--gou/--vessel`, plus an optional named `--config` preset for parity runs.)
+
+---
+
 ## Summary of changes to `ext/emc3_lite/`
 
 | File | Change | Reason |
@@ -256,6 +358,8 @@ Rebuild with `bash ext/emc3_lite/build.sh`, then re-run the Lc 3×3 step.
 | `JOB/makefile` line ~19 | `CP0 = $(FC) $(OPT)` → `CP0 = $(FC) $(OP)` | Remove `-ffpe-trap=underflow` and `-finit-real=snan`; fast mode required for compact-stellarator fields |
 | `JOB/makefile` line ~52 | Link rule: `$(OPT)` → `$(OP)` | Match the object-file compiler flags so FPE trap initialisation is not reintroduced at link time |
 | `Source/connection.f` (`connect_length`) | Diagnostic block uses `phi_ele` instead of reusing `phi` | The reuse clobbered the user's `Phi_plot`, so every CONNECTION cross-section came out at the same (≈0.25°) plane |
+| `Source/REFERENCE.f` (`OPEN_REFERENCE`) | Uncomment the up/down symmetry-detection block (`SYM_RF=2`) | Recognise stellarator-symmetric reference slices so `mesh_2d.f`/`mesh_3d.f` build the half-period mesh correctly (from `emc3_lite_symfix`) |
+| `Source/MONTE_CARLO.f` (`CASE(-2)`/`CASE(-4)`) | Add `write(97/98,…)` diagnostics → `fort.97`/`fort.98` | Log mapping-loss / inaccessible-domain particle deaths (from `emc3_lite_symfix`) |
 
 ---
 

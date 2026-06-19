@@ -78,7 +78,7 @@ echo "  Logs    : $LOG_DIR"
 echo "  CPUs    : $NCPUS   MEM: $MEM   TIME: $TIME"
 
 JOB_ID=$(sbatch --parsable \
-    --job-name="emc3_${config_tag:0:12}" \
+    --job-name="emc3e_${config_tag:0:12}" \
     --output="$LOG_DIR/setup_%j.out" \
     --error="$LOG_DIR/setup_%j.err" \
     --chdir="$REPO" \
@@ -110,6 +110,13 @@ if [ \$status -eq 0 ] && [ -f \"$RUN_DIR/geometry/grid3D.dat\" ]; then
         --run-dir \"$RUN_DIR\" \\
         ${json_path:+--json \"$json_path\"} \\
         ${vessel_path:+--vessel \"$vessel_path\"} || echo \"plot step failed (non-fatal)\"
+fi
+
+if [ \$status -eq 0 ] && [ \"${SUBMIT_RUN:-0}\" = \"1\" ] && [ -f \"$RUN_DIR/run_emc3_eirene.sbatch\" ]; then
+    echo \"SUBMIT_RUN=1: submitting emc3_eirene run job ...\"
+    NTASKS=\"${NTASKS:-}\" MEM=\"${MEM:-}\" TIME=\"${TIME:-}\" \\
+        bash workflows/emc3_eirene/sbatch/run_emc3_eirene.sh \\
+        --run-dir \"$RUN_DIR\" || echo \"run submit failed (non-fatal)\"
 fi
 
 echo \"Done \$(date) exit=\$status\"

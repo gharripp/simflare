@@ -38,6 +38,12 @@ import sys
 sys.path.insert(0, SCRIPT_DIR)
 from hint_3x3 import read_hint_vessel_dat   # shared vessel .dat reader
 
+# Categorical colouring of field lines (one colour per seed), matching the
+# pyoculus manifold plots (workflows/manifolds/plot_manifolds.py).
+_CAT_CMAP = plt.get_cmap("tab20")
+def _cat_color(i):
+    return _CAT_CMAP(int(i) % _CAT_CMAP.N)
+
 
 # ── field-line integration (module globals set per worker for cheap fork sharing) ─
 _F = {}   # holds BR, Bp, BZ, box, steps
@@ -124,12 +130,21 @@ def main():
     p.add_argument("--phi-max-deg", type=float, default=None,
                    help="max toroidal angle [deg] (default 180/mtor = 90° for nfp=2)")
     p.add_argument("--time-index", type=int, default=-1, help="time snapshot (default -1)")
-    p.add_argument("--n-seeds-r", type=int, default=45, help="radial seed fan size")
+    p.add_argument("--json", default=None,
+                   help="design JSON for the optimization-surface overlay "
+                        "(default: the *.json copied into the run dir)")
+    p.add_argument("--n-seeds-r", type=int, default=60, help="radial seed fan size")
+    p.add_argument("--n-seeds-outer", type=int, default=40,
+                   help="extra seeds concentrated in the outboard region (better edge "
+                        "flux-surface resolution); 0 to disable")
+    p.add_argument("--outer-frac", type=float, default=0.5,
+                   help="outboard region start as a fraction of the radial span (default 0.5)")
     p.add_argument("--n-seeds-z", type=int, default=1, help="vertical seeds (>1 → 2D seed grid)")
     p.add_argument("--z-seed", type=float, default=None, help="seed Z [m] (default: box centre)")
     p.add_argument("--n-turns", type=int, default=400, help="toroidal transits per field line")
     p.add_argument("--n-substep", type=int, default=200, help="integration substeps per period")
     p.add_argument("--nproc", type=int, default=0, help="worker processes (0 = all cores)")
+    p.add_argument("--dot-size", type=float, default=0.4, help="Poincaré marker size")
     p.add_argument("--outdir", default=None, help="output dir (default: --run-dir)")
     args = p.parse_args()
 
@@ -169,10 +184,17 @@ def main():
         planes=planes,
     ))
 
-    # ── seeds (radial fan at the box mid-Z, optional 2D grid) ────────────────────
+    # ── seeds: radial fan at box mid-Z + extra density outboard (edge surfaces) ──
     z_seed = args.z_seed if args.z_seed is not None else 0.5 * (zminb + zmaxb)
-    Rseeds = np.linspace(rminb + 0.02 * (rmaxb - rminb), rmaxb - 0.02 * (rmaxb - rminb),
-                         args.n_seeds_r)
+    r0 = rminb + 0.02 * (rmaxb - rminb)
+    r1 = rmaxb - 0.02 * (rmaxb - rminb)
+    Rmain = np.linspace(r0, r1, args.n_seeds_r)
+    if args.n_seeds_outer > 0:
+        r_out0 = r0 + args.outer_frac * (r1 - r0)
+        Router = np.linspace(r_out0, r1, args.n_seeds_outer)
+        Rseeds = np.unique(np.concatenate([Rmain, Router]))
+    else:
+        Rseeds = Rmain
     if args.n_seeds_z > 1:
         Zseeds = np.linspace(zminb + 0.05 * (zmaxb - zminb), zmaxb - 0.05 * (zmaxb - zminb),
                              args.n_seeds_z)
@@ -190,13 +212,10 @@ def main():
     else:
         results = [_trace(s) for s in seeds]
 
-    # punctures[pi] = (M, 2) stacked over all seeds
-    punctures = []
-    for pi in range(len(planes)):
-        arrs = [r[pi] for r in results if r[pi].size]
-        punctures.append(np.vstack(arrs) if arrs else np.zeros((0, 2)))
+    # results[seed][plane] = (M, 2) punctures — kept per seed so each field line
+    # (≈ flux surface) gets its own colour.
 
-    # ── vessel overlay ───────────────────────────────────────────────────────────
+    # ── overlays: vessel (black) + optimization surface (red dashed) ─────────────
     vessel_dat = args.vessel_dat
     if vessel_dat is None and run_dir:
         vc = sorted(glob.glob(os.path.join(run_dir, "vessel_*.dat")))
@@ -204,6 +223,29 @@ def main():
     vessel = read_hint_vessel_dat(vessel_dat)
     if vessel:
         print(f"vessel  : {vessel_dat}")
+
+    # optimization surface = the design's plasma boundary, sliced at each plane's
+    # true cylindrical phi (reuses the vessel-module slicer).
+    opt_rings = None
+    json_path = args.json
+    if json_path is None and run_dir:
+        jj = sorted(glob.glob(os.path.join(run_dir, "*.json")))
+        json_path = jj[0] if jj else None
+    if json_path and os.path.exists(json_path):
+        try:
+            from preprocessing.simsopt_io import load_design, extract_lcfs_highres
+            from preprocessing.vessel import (_slice_surface_at_cylindrical_phi,
+                                              _resample_closed_rz)
+            surf = load_design(json_path).surf
+            g = extract_lcfs_highres(surf, n_phi=360, n_theta=256)   # (nphi, ntheta, 3)
+            if g is None:
+                raise RuntimeError("could not sample boundary")
+            g = np.concatenate([g, g[:, :1, :]], axis=1)             # close poloidally
+            opt_rings = [_resample_closed_rz(_slice_surface_at_cylindrical_phi(g, float(a)), 220)
+                         for a in planes]
+            print(f"opt surf: {json_path}")
+        except Exception as e:
+            print(f"opt surf: skipped ({e})")
 
     # ── figure: gapless grid (same idiom as hint_3x3) ────────────────────────────
     n = len(planes)
@@ -222,15 +264,20 @@ def main():
     planes_deg = np.degrees(planes)
     for k in range(n):
         ax = axes[k // ncols][k % ncols]
-        pts = punctures[k]
-        if pts.size:
-            ax.scatter(pts[:, 0], pts[:, 1], s=0.25, c="k", linewidths=0,
-                       rasterized=True)
+        # punctures — one colour per field line / seed (tab20, like the manifold plots)
+        for si, seed_res in enumerate(results):
+            pts = seed_res[k]
+            if pts.size:
+                ax.scatter(pts[:, 0], pts[:, 1], s=args.dot_size, color=_cat_color(si),
+                           edgecolors="none", linewidths=0, rasterized=True)
+        if opt_rings is not None:
+            rz = opt_rings[k]
+            ax.plot(rz[:, 0], rz[:, 1], "r--", lw=1.0, zorder=5)
         if vessel:
             _, vphis, RZ = vessel
             j = int(np.argmin(np.abs(vphis - (planes_deg[k] % (360.0 / vessel[0])))))
             vr, vz = RZ[j, :, 0], RZ[j, :, 1]
-            ax.plot(np.append(vr, vr[0]), np.append(vz, vz[0]), "-", color="tab:red", lw=0.9)
+            ax.plot(np.append(vr, vr[0]), np.append(vz, vz[0]), "k-", lw=1.0, zorder=6)
         ax.text(0.03, 0.97, f"φ={planes_deg[k]:.1f}°", transform=ax.transAxes,
                 fontsize=8, va="top", ha="left",
                 bbox=dict(facecolor="white", alpha=0.7, edgecolor="none", pad=2))
@@ -247,6 +294,14 @@ def main():
     l, r = lm / figw, 1.0 - rm / figw
     b, t_ = bm / figh, 1.0 - tm / figh
     fig.subplots_adjust(left=l, right=r, top=t_, bottom=b, hspace=0, wspace=0)
+
+    # legend (vessel / optimization surface)
+    from matplotlib.lines import Line2D
+    leg = [Line2D([0], [0], color="k", lw=1.0, label="vessel")]
+    if opt_rings is not None:
+        leg.append(Line2D([0], [0], color="r", lw=1.0, ls="--", label="optimization surface"))
+    fig.legend(handles=leg, fontsize=8, loc="upper right",
+               bbox_to_anchor=(r, t_ + tm / figh * 0.9))
 
     run_name = os.path.basename(os.path.normpath(run_dir))
     fig.suptitle(f"HINT Poincaré (flux surfaces)  —  {run_name}  (t-index {t})",

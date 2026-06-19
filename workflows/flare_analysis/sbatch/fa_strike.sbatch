@@ -25,6 +25,7 @@ SP_NPHI="${SP_NPHI:-45}"
 SP_NTHETA="${SP_NTHETA:-180}"
 DIFFUSION="${SP_DIFFUSION:-1e-5}"
 MAXLEN="${SP_MAXLEN:-100}"
+CMAP="${CMAP:-plasma}"
 
 source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
 conda activate "${ENV_PATH}"
@@ -38,7 +39,7 @@ python workflows/flare_analysis/strike_point_density.py \
     --outdir "${OUTDIR}/strike_points" --mgrid_dir "${MGRID_DIR}" \
     --nr "${NR}" --nz "${NZ}" --nphi "${NPHI}" \
     --sp_nphi "${SP_NPHI}" --sp_ntheta "${SP_NTHETA}" \
-    --diffusion "${DIFFUSION}" --maxlen "${MAXLEN}"
+    --diffusion "${DIFFUSION}" --maxlen "${MAXLEN}" --cmap "${CMAP}"
 
 status=$?
 echo "Done $(date) exit=${status}"

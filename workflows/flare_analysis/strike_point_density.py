@@ -50,6 +50,7 @@ p.add_argument('--wall_phi_span', type=float, default=None,
                help='toroidal extent [deg] of the vessel wedge to render, starting at '
                     '--phi0 (default: a half field period = 360/(2*nfp), e.g. 90° for nfp=2; '
                     'use 360 for the full torus)')
+p.add_argument('--cmap', default='plasma', help='colormap for the density plots (default plasma)')
 p.add_argument('--n_lcfs', type=int, default=4,
                help='LCFS RZ reference slices over the rendered phi range (default 4; 0 to disable)')
 p.add_argument('--no_skip', action='store_true')
@@ -92,7 +93,7 @@ strike = gather_strike_points(lc_file, patch=args.patch)
 wall = wall_surface_xyz(fm.vessel_file, units=fm.vessel_units,
                         n_phi=args.wall_nphi, n_theta=args.wall_ntheta)
 phi_edges = wall['phi_deg']            # n_phi node positions → n_phi-1 cells
-theta_edges = np.append(wall['theta_deg'], 360.0)  # close the poloidal loop
+theta_edges = wall['theta_deg']        # already closed (0..360) by wall_surface_xyz
 
 all_phi = np.concatenate([strike['fwd_phi'], strike['bwd_phi']]) if \
     (strike['fwd_phi'].size or strike['bwd_phi'].size) else np.empty(0)
@@ -101,7 +102,7 @@ density_cells = density_on_grid(all_phi, all_v, phi_edges, theta_edges)
 
 title = f'Strike points — {os.path.basename(args.json)}  (vessel: {fm.vessel_label})'
 plot_strike_points_2d(
-    strike, density_cells, phi_edges, theta_edges, title=title,
+    strike, density_cells, phi_edges, theta_edges, title=title, cmap=args.cmap,
     out_path=os.path.join(outdir, 'strike_points_2d.png'))
 
 # ── 3D render restricted to one stellarator-symmetric wedge of the vessel ────
@@ -117,8 +118,9 @@ print(f'  3D wall render: phi∈[{phi_lo:.1f}, {phi_hi:.1f}] deg  (nfp={fm.nfp})
 wall_3d = wall_surface_xyz(fm.vessel_file, units=fm.vessel_units,
                            n_phi=args.wall_nphi, n_theta=args.wall_ntheta,
                            phi_start_deg=phi_lo, phi_end_deg=phi_hi)
-# plot_surface facecolors need one value per quad: (nθ-1, nφ-1).  Use the wall
-# theta NODES directly as bin edges (no wrap-around) so the cell count matches.
+# plot_surface facecolors need one value per quad.  wall_surface_xyz returns a
+# poloidally-closed grid ((nθ+1, nφ) nodes, theta_deg ending at 360), so binning
+# on its node axes yields (nθ, nφ-1) cells that match the closed surface exactly.
 density_3d = density_on_grid(all_phi, all_v, wall_3d['phi_deg'], wall_3d['theta_deg'])
 
 # LCFS R-Z reference slices spread across the rendered wedge
@@ -130,7 +132,7 @@ if args.n_lcfs > 0:
             lcfs_slices.append((float(phi_deg), rz[0], rz[1]))
 
 plot_strike_density_3d(
-    wall_3d, density_3d, title=title, lcfs_slices=lcfs_slices,
+    wall_3d, density_3d, title=title, cmap=args.cmap, lcfs_slices=lcfs_slices,
     out_path=os.path.join(outdir, 'strike_point_density_3d.png'),
     views=[(25, -60), (25, 30), (25, 120), (25, 210), (75, -60), (-25, -60)])
 print('Done.')

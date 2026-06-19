@@ -3,18 +3,18 @@
 # pyoculus_manifolds (LEGACY/simple) — flux surfaces + X-point manifold legs over
 # the half period (3x3), grown with pyoculus Manifold.compute (eigenvector legs).
 # Kept for comparison against the newer mk_manifolds/plot_manifolds engine; for
-# real manifold structure use workflows/pyoculus/sbatch/manifolds.sh instead.
+# real manifold structure use workflows/manifolds/sbatch/manifolds.sh instead.
 #
 # Recommended entry point is the launcher (puts SLURM logs in the run folder):
 #   JSON=/data/.../pf_star_flake/design_tmp.json VESSEL=json \
-#       bash workflows/pyoculus/sbatch/pyoculus_manifolds.sh
+#       bash workflows/manifolds/sbatch/pyoculus_manifolds.sh
 #
-# Direct submit also works (logs land at runs/pyoculus/slurm_%j.* instead):
-#   JSON=... VESSEL=json sbatch workflows/pyoculus/sbatch/pyoculus_manifolds.sbatch
+# Direct submit also works (logs land at runs/manifolds/slurm_%j.* instead):
+#   JSON=... VESSEL=json sbatch workflows/manifolds/sbatch/pyoculus_manifolds.sbatch
 # ══════════════════════════════════════════════════════════════════════════════
 #SBATCH --job-name=pyoculus_legs
-#SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/pyoculus/slurm_%j.out
-#SBATCH --error=/data/common/raffael.wendlinger/simflare/runs/pyoculus/slurm_%j.err
+#SBATCH --output=/data/common/raffael.wendlinger/simflare/runs/manifolds/slurm_%j.out
+#SBATCH --error=/data/common/raffael.wendlinger/simflare/runs/manifolds/slurm_%j.err
 #SBATCH --chdir=/data/common/raffael.wendlinger/simflare
 #SBATCH --partition=compute
 #SBATCH --nodes=1
@@ -35,7 +35,7 @@ NINT="${MAN_NINT:-12}"
 NEPS="${MAN_NEPS:-200}"
 
 CONFIG_TAG=$(basename "$(dirname "${JSON_PATH}")")
-OUT="${USER_DATA}/simflare/runs/pyoculus/${CONFIG_TAG}"
+OUT="${USER_DATA}/simflare/runs/manifolds/${CONFIG_TAG}"
 mkdir -p "${OUT}"
 
 source /data/common/software/install/miniconda3/etc/profile.d/conda.sh
@@ -46,7 +46,7 @@ export MPLBACKEND=Agg
 
 echo "=== pyoculus_manifolds === $(date)  host $(hostname)  config ${CONFIG_TAG}"
 echo "    out: ${OUT}"
-python workflows/pyoculus/pyoculus_manifolds.py \
+python workflows/manifolds/pyoculus_manifolds.py \
     --json "${JSON_PATH}" --vessel "${VESSEL}" --outdir "${OUT}" \
     --n_phi "${N_PHI}" --n_surf "${N_SURF}" --r_extend "${R_EXTEND}" \
     --tmax "${TMAX:-2e4}" --eps "${EPS}" --nint "${NINT}" --neps "${NEPS}"
