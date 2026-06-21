@@ -52,6 +52,12 @@ from .flare_model import (
     resolve_vessel_file,
 )
 
+try:
+    from simsopt.field import compute_fieldlines, ToroidalTransitStoppingCriterion
+except ImportError:
+    compute_fieldlines = None
+    ToroidalTransitStoppingCriterion = None
+
 # mesh-generator subtasks understood by ``flare mgen`` (order matters — it maps to
 # a boolean mask).  We run inner_boundary + flux_tubes and skip base_mesh, whose
 # assert_equi2d step crashes on 3D mgrid equilibria (see firefly_heat_flux.py).
@@ -104,6 +110,111 @@ def inner_boundary_points(
 
     p1 = (R_out - inner_offset, Z_out, float(phi_ref_deg))                 # 1st (outer)
     p2 = (R_out - inner_offset - inner_delta, Z_out, float(phi_ref_deg))   # 2nd (inner)
+    return p1, p2
+
+
+def poincare_inner_boundary(
+    bs,
+    surf,
+    phi_ref_deg: float = 0.0,
+    inner_frac: float = 0.90,
+    inner_gap_frac: float = 0.03,
+    n_seeds: int = 16,
+    n_transits: int = 50,
+    min_return_frac: float = 0.4,
+    axis_xyz: tuple[float, float, float] | None = None,
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Probe the actual magnetic field to locate a physically robust inner boundary.
+
+    Instead of placing the inner boundary at a fixed offset from the optimization
+    surface, seed field lines at multiple radii and trace them to find the outermost
+    seed that produces a closed orbit (sufficient Poincaré punctures at phi_ref).
+    This detects the true LCFS and avoids stochastic regions or non-convex surfaces.
+
+    Args:
+        bs: simsopt BiotSavart field
+        surf: simsopt Boozer surface (used only for outer reference R and axis fallback)
+        phi_ref_deg: reference toroidal angle [degrees] at which to seed and count punctures
+        inner_frac: p1 placed at this fraction of axis→traced_LCFS distance (default 0.90)
+        inner_gap_frac: p2 placed at (inner_frac - inner_gap_frac) fraction (default 0.03)
+        n_seeds: number of radial seed points to trace (default 16)
+        n_transits: number of toroidal transits per seed (default 50)
+        min_return_frac: seed is "closed" if it returns ≥ this × n_transits times (default 0.4)
+        axis_xyz: optional (X, Y, Z) on magnetic axis; if None, inferred from optimization surface
+
+    Returns:
+        (p1, p2) tuples (R, Z, phi) for the inner boundary reference points.
+        The points are anchored at Z=0 (outboard midplane) and phi_ref_deg.
+
+    Raises:
+        RuntimeError: if the probe fails (no closed surfaces found, or imports unavailable).
+    """
+    if compute_fieldlines is None:
+        raise RuntimeError(
+            'compute_fieldlines not available: check simsopt installation. '
+            'Fallback to inner_boundary_points() with explicit --p1 / --p2 args.')
+
+    gamma = extract_lcfs_highres(surf, n_phi=128, n_theta=256)
+    if gamma is None:
+        raise RuntimeError('could not extract optimization surface for probe')
+
+    phis_deg = np.linspace(0, 360, 128, endpoint=False)
+    idx = int(np.argmin(np.abs(phis_deg - (phi_ref_deg % 360.0))))
+    g = gamma[idx]
+    R_opt = np.hypot(g[:, 0], g[:, 1])
+    Z_opt = g[:, 2]
+
+    score = R_opt - 5.0 * np.abs(Z_opt)
+    j_out = int(np.argmax(score))
+    R_opt_out = float(R_opt[j_out])
+
+    if axis_xyz is not None:
+        R_axis = float(np.hypot(axis_xyz[0], axis_xyz[1]))
+        Z_axis = float(axis_xyz[2])
+    else:
+        R_axis = float(R_opt[j_out] - 0.15)
+        Z_axis = 0.0
+
+    s = np.linspace(0.4, 0.98, n_seeds)
+    R0 = R_axis + s * (R_opt_out - R_axis)
+    Z0 = Z_axis + s * (0.0 - Z_axis)
+
+    phi_ref_rad = float(phi_ref_deg * np.pi / 180.0)
+    min_punctures = max(1, int(np.ceil(min_return_frac * n_transits)))
+
+    try:
+        _, hits = compute_fieldlines(
+            bs, R0, Z0, tmax=1e6, tol=1e-12,
+            phis=[phi_ref_rad],
+            stopping_criteria=[ToroidalTransitStoppingCriterion(n_transits, False)])
+    except Exception as e:
+        raise RuntimeError(f'Field-line tracing failed: {e}') from e
+
+    closed_seeds = []
+    for i, hit in enumerate(hits):
+        if hit is not None and hit.shape[0] >= min_punctures:
+            R_puncture = hit[:, 0]
+            R_outboard_max = float(np.max(R_puncture[np.abs(hit[:, 1]) < 0.05]))
+            closed_seeds.append((R0[i], R_outboard_max, hit.shape[0]))
+
+    if not closed_seeds:
+        raise RuntimeError(
+            f'No closed-orbit seeds found. '
+            f'Tried {n_seeds} seeds with {n_transits} transits each, '
+            f'min_return_frac={min_return_frac}. '
+            f'Retry with larger n_transits or smaller min_return_frac.')
+
+    outermost_seed_R, lcfs_R, n_hits = closed_seeds[-1]
+    print(f'  Poincaré probe found {len(closed_seeds)} closed seeds; '
+          f'outermost at R={outermost_seed_R:.6f} m with {n_hits} punctures → LCFS R={lcfs_R:.6f} m')
+
+    p1_R = R_axis + inner_frac * (lcfs_R - R_axis)
+    p2_R = R_axis + (inner_frac - inner_gap_frac) * (lcfs_R - R_axis)
+
+    p1 = (p1_R, 0.0, float(phi_ref_deg))
+    p2 = (p2_R, 0.0, float(phi_ref_deg))
+
+    print(f'    → p1={p1}  p2={p2}')
     return p1, p2
 
 
@@ -352,13 +463,16 @@ def setup_firefly_model(
     nr: int = 128,
     nz: int = 128,
     nphi: int = 64,
-    nt: int = 36,
+    nt: int = 90,
     np_mesh: int = 180,
     delta_r: float = 0.005,
     rinc: float = 0.0,
     inner_offset: float = 0.003,
     inner_delta: float = 0.003,
+    inner_frac: float = 0.90,
+    inner_gap_frac: float = 0.03,
     phi_ref: float = 0.0,
+    use_poincare_probe: bool = True,
     p1: tuple[float, float, float] | None = None,
     p2: tuple[float, float, float] | None = None,
     tasks: Sequence[str] = DEFAULT_MGEN_TASKS,
@@ -368,9 +482,10 @@ def setup_firefly_model(
 
     Parameters mirror `flare_model.setup_flare_model` for the field/vessel/mgrid
     stage, plus the flux-tube mesh controls (nt/np_mesh/delta_r) and inner-boundary
-    controls (inner_offset/inner_delta/phi_ref, or explicit p1/p2 — see
-    `inner_boundary_points`).  Returns a `FireflyModel` with cwd set to *work_dir*;
-    the mesh is tag-cached and skipped when its parameters are unchanged.
+    controls. Inner boundary can be derived via Poincaré probe (inner_frac/inner_gap_frac)
+    or via absolute offset (inner_offset/inner_delta, for fallback compatibility).
+    Explicit p1/p2 override both methods.  Returns a `FireflyModel` with cwd set to
+    *work_dir*; the mesh is tag-cached and skipped when its parameters are unchanged.
     """
     json_path = Path(json_path)
     if not json_path.is_file():
@@ -402,16 +517,36 @@ def setup_firefly_model(
 
     # inner boundary reference points
     if p1 is None or p2 is None:
-        p1, p2 = inner_boundary_points(
-            design.surf, phi_ref_deg=phi_ref,
-            inner_offset=inner_offset, inner_delta=inner_delta)
-    print(f'  inner boundary: p1={p1}  p2={p2}')
+        if use_poincare_probe:
+            from .simsopt_io import magnetic_axis_xyz
+            axis_pt = magnetic_axis_xyz(design.raw)
+            try:
+                p1, p2 = poincare_inner_boundary(
+                    design.bs, design.surf, phi_ref_deg=phi_ref,
+                    inner_frac=inner_frac, inner_gap_frac=inner_gap_frac,
+                    axis_xyz=axis_pt)
+            except RuntimeError as e:
+                print(f'  Poincaré probe failed: {e}; falling back to inner_offset/delta')
+                p1, p2 = inner_boundary_points(
+                    design.surf, phi_ref_deg=phi_ref,
+                    inner_offset=inner_offset, inner_delta=inner_delta)
+        else:
+            p1, p2 = inner_boundary_points(
+                design.surf, phi_ref_deg=phi_ref,
+                inner_offset=inner_offset, inner_delta=inner_delta)
+        print(f'  inner boundary: p1={p1}  p2={p2}')
+    else:
+        print(f'  inner boundary: explicit p1={p1}  p2={p2}')
 
     # cache tag — regenerate only when mesh-relevant params change
     mmesh_file = work_dir / 'mmesh.nc'
+    if use_poincare_probe and p1 is not None and p2 is not None:
+        boundary_tag = f'_pprobe_if{inner_frac:.2f}_igf{inner_gap_frac:.2f}'
+    else:
+        boundary_tag = f'_offset_io{inner_offset:.5f}_id{inner_delta:.5f}'
     tag = (f'nt{nt}_np{np_mesh}_dr{delta_r:.5f}_rinc{rinc:.4f}'
            f'_p1R{p1[0]:.5f}_p2R{p2[0]:.5f}_Z{p1[1]:.5f}_phi{p1[2]:.2f}'
-           f'_nfp{design.nfp}_sym{stellsym}_tasks{"-".join(tasks)}')
+           f'_nfp{design.nfp}_sym{stellsym}{boundary_tag}_tasks{"-".join(tasks)}')
     tag_file = work_dir / 'mmesh_params.txt'
     cached = (mmesh_file.exists() and tag_file.exists()
               and tag_file.read_text().strip() == tag)

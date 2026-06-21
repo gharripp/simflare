@@ -53,17 +53,28 @@ def main() -> None:
     p.add_argument('--nz', type=int, default=128)
     p.add_argument('--nphi', type=int, default=64)
     # flux-tube mesh resolution
-    p.add_argument('--nt', type=int, default=36, help='poloidal points per flux tube (default 36)')
+    p.add_argument('--nt', type=int, default=90, help='poloidal points per flux tube (default 90)')
     p.add_argument('--np-mesh', type=int, default=180, dest='np_mesh',
                    help='toroidal points per field period (default 180)')
     p.add_argument('--delta-r', type=float, default=0.005, dest='delta_r',
                    help='radial step between flux-tube layers [m] (default 0.005)')
     p.add_argument('--rinc', type=float, default=0.0, help='radial increment rate (default 0.0)')
-    # inner boundary (anchored on the JSON LCFS; see preprocessing.firefly_model)
+    # inner boundary — Poincaré probe method (default)
+    p.add_argument('--inner-frac', type=float, default=0.90, dest='inner_frac',
+                   help='p1 at this fraction of axis→traced-LCFS distance (default 0.90)')
+    p.add_argument('--inner-gap-frac', type=float, default=0.03, dest='inner_gap_frac',
+                   help='p2 offset as additional fraction inward (default 0.03)')
+    p.add_argument('--n-poincare-seeds', type=int, default=16, dest='n_poincare_seeds',
+                   help='number of radial seed points for probe (default 16)')
+    p.add_argument('--n-poincare-trans', type=int, default=50, dest='n_poincare_trans',
+                   help='toroidal transits per seed (default 50)')
+    p.add_argument('--no-poincare-probe', action='store_true', dest='no_poincare_probe',
+                   help='disable Poincaré probe; use inner_offset/delta fallback')
+    # legacy inner boundary (absolute offset method, fallback only)
     p.add_argument('--inner-offset', type=float, default=0.003, dest='inner_offset',
-                   help='p1 distance INSIDE the LCFS [m] (default 0.003; negative = SOL)')
+                   help='(legacy) p1 distance INSIDE LCFS [m] (default 0.003; ignored if probe enabled)')
     p.add_argument('--inner-delta', type=float, default=0.003, dest='inner_delta',
-                   help='radial gap from p1 to p2 [m] (default 0.003)')
+                   help='(legacy) radial gap from p1 to p2 [m] (default 0.003; ignored if probe enabled)')
     p.add_argument('--phi-ref', type=float, default=0.0, dest='phi_ref',
                    help='reference toroidal angle for the inner boundary [deg] (default 0)')
     p.add_argument('--p1', type=_triple, default=None,
@@ -87,7 +98,10 @@ def main() -> None:
         args.json, args.vessel, work_dir=outdir, data_dir=DATA_DIR,
         mgrid_dir=mgrid_dir, nr=args.nr, nz=args.nz, nphi=args.nphi,
         nt=args.nt, np_mesh=args.np_mesh, delta_r=args.delta_r, rinc=args.rinc,
-        inner_offset=args.inner_offset, inner_delta=args.inner_delta, phi_ref=args.phi_ref,
+        inner_frac=args.inner_frac, inner_gap_frac=args.inner_gap_frac,
+        inner_offset=args.inner_offset, inner_delta=args.inner_delta,
+        phi_ref=args.phi_ref,
+        use_poincare_probe=not args.no_poincare_probe,
         p1=args.p1, p2=args.p2, nprocs=args.nprocs)
 
     out_png = os.path.join(outdir, 'mmesh_3x3.png')
