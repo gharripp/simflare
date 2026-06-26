@@ -62,6 +62,21 @@ parser.add_argument('--nphi',   type=int,   default=64,
                     help='Mgrid toroidal planes per field period (default: 64)')
 parser.add_argument('--n_phi',  type=int,   default=9,
                     help='Total phi slices spanning 0→π/2 (must match plot script; default: 9)')
+parser.add_argument('--phi_min_deg', type=float, default=0.0,
+                    help='First toroidal slice angle in degrees (default: 0)')
+parser.add_argument('--phi_max_deg', type=float, default=90.0,
+                    help='Last toroidal slice angle in degrees (default: 90)')
+parser.add_argument('--r_min', type=float, default=None,
+                    help='Optional lower R bound for the traced R-Z grid [m]')
+parser.add_argument('--r_max', type=float, default=None,
+                    help='Optional upper R bound for the traced R-Z grid [m]')
+parser.add_argument('--z_min', type=float, default=None,
+                    help='Optional lower Z bound for the traced R-Z grid [m]')
+parser.add_argument('--z_max', type=float, default=None,
+                    help='Optional upper Z bound for the traced R-Z grid [m]')
+parser.add_argument('--stellarator_symmetry', choices=['auto', 'true', 'false'], default='auto',
+                    help='Wall stellarator-symmetry flag for FLARE boundary '
+                         '(default: auto from simsopt surface)')
 parser.add_argument('--no_skip', action='store_true',
                     help='Recompute even if the .dat already exists')
 args = parser.parse_args()
@@ -76,12 +91,31 @@ if args.vessel != 'json':
         sys.exit(f'Vessel file not found: {VESSEL_FILE}')
 else:
     VESSEL_FILE = None  # resolved from JSON after it is loaded
-PHI_RAD = np.linspace(0, np.pi / 2, args.n_phi)
-PHI_DEG = np.degrees(PHI_RAD)
+if args.phi_max_deg <= args.phi_min_deg:
+    sys.exit('--phi_max_deg must be greater than --phi_min_deg')
+zoom_values = [args.r_min, args.r_max, args.z_min, args.z_max]
+if any(v is not None for v in zoom_values):
+    if not all(v is not None for v in zoom_values):
+        sys.exit('--r_min, --r_max, --z_min, and --z_max must be supplied together')
+    if args.r_max <= args.r_min:
+        sys.exit('--r_max must be greater than --r_min')
+    if args.z_max <= args.z_min:
+        sys.exit('--z_max must be greater than --z_min')
+
+PHI_DEG = np.linspace(args.phi_min_deg, args.phi_max_deg, args.n_phi)
+PHI_RAD = np.radians(PHI_DEG)
 phi_rad = PHI_RAD[args.phi_idx]
 phi_deg = PHI_DEG[args.phi_idx]
 
-res_tag = f'{args.vessel}_maxlen{args.maxlen:g}_res{args.res}_nr{args.nr}_nz{args.nz}_nphi{args.nphi}'
+phi_range_tag = ''
+if not (np.isclose(args.phi_min_deg, 0.0) and np.isclose(args.phi_max_deg, 90.0)):
+    phi_range_tag = f'_phi{args.phi_min_deg:g}-{args.phi_max_deg:g}'
+zoom_tag = ''
+if args.r_min is not None:
+    zoom_tag = (f'_zoomR{args.r_min:g}-{args.r_max:g}'
+                f'_Z{args.z_min:g}-{args.z_max:g}')
+res_tag = (f'{args.vessel}_maxlen{args.maxlen:g}_res{args.res}_nr{args.nr}'
+           f'_nz{args.nz}_nphi{args.nphi}{phi_range_tag}{zoom_tag}')
 dat_tag = f'phi{args.phi_idx:02d}_n{args.n_phi}_{res_tag}'
 
 # ── resolve which config to process ──────────────────────────────────────────
@@ -174,10 +208,15 @@ def lcfs_rz_at_phi(phi_deg):
 if args.vessel == 'json':
     sys.path.insert(0, SCRIPT_DIR)
     from vessel_utils import vessel_kisslinger_from_json
-    vessel_ks = os.path.join(OUTPUT_BASE, entry, 'vessel_from_json.kisslinger')
+    vessel_name = 'vessel_from_json'
+    if phi_range_tag:
+        vessel_name += phi_range_tag
+    vessel_ks = os.path.join(OUTPUT_BASE, entry, f'{vessel_name}.kisslinger')
     if not os.path.isfile(vessel_ks):
         os.makedirs(os.path.dirname(vessel_ks), exist_ok=True)
-        vessel_kisslinger_from_json(data, vessel_ks)
+        vessel_kisslinger_from_json(data, vessel_ks,
+                                    phi_min_deg=args.phi_min_deg,
+                                    phi_max_deg=args.phi_max_deg)
     VESSEL_FILE = vessel_ks
 
 vessel = Torosurf.loadtxt(VESSEL_FILE, units='cm')
@@ -208,6 +247,9 @@ with tempfile.TemporaryDirectory(prefix='cl_compute_') as tmpdir:
     gmargin = 0.05
     Rlo_g = Rlo_s - gmargin * (Rhi_s - Rlo_s);  Rhi_g = Rhi_s + gmargin * (Rhi_s - Rlo_s)
     Zlo_g = Zlo_s - gmargin * (Zhi_s - Zlo_s);  Zhi_g = Zhi_s + gmargin * (Zhi_s - Zlo_s)
+    if args.r_min is not None:
+        Rlo_g, Rhi_g = args.r_min, args.r_max
+        Zlo_g, Zhi_g = args.z_min, args.z_max
 
     # LCFS polygon (true constant-phi contour — see lcfs_rz_at_phi above)
     lcfs_polygon = None
@@ -228,8 +270,13 @@ with tempfile.TemporaryDirectory(prefix='cl_compute_') as tmpdir:
     rzmesh.savetxt('slice.grid')
 
     # flare model + trace
+    if args.stellarator_symmetry == 'auto':
+        wall_stellsym = bool(getattr(surf, 'stellsym', False))
+    else:
+        wall_stellsym = args.stellarator_symmetry == 'true'
     boundary = {'wall': model.Torosurf(VESSEL_FILE,
-                                       stellarator_symmetry=True, units='cm')}
+                                       stellarator_symmetry=wall_stellsym,
+                                       units='cm')}
     equi3d   = model.Equi3d_Mgrid('mgrid.nc', amplitudes=np.ones(1))
     model.init(boundary, equi3d)
 

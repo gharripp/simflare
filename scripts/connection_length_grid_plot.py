@@ -67,6 +67,18 @@ parser.add_argument('--nphi',   type=int,   default=64,
                     help='Mgrid toroidal planes used during compute (default: 64)')
 parser.add_argument('--n_phi',  type=int,   default=9,
                     help='Number of phi slices (must match compute run; default: 9)')
+parser.add_argument('--phi_min_deg', type=float, default=0.0,
+                    help='First toroidal slice angle in degrees (default: 0)')
+parser.add_argument('--phi_max_deg', type=float, default=90.0,
+                    help='Last toroidal slice angle in degrees (default: 90)')
+parser.add_argument('--r_min', type=float, default=None,
+                    help='Optional lower R bound for a traced R-Z zoom grid [m]')
+parser.add_argument('--r_max', type=float, default=None,
+                    help='Optional upper R bound for a traced R-Z zoom grid [m]')
+parser.add_argument('--z_min', type=float, default=None,
+                    help='Optional lower Z bound for a traced R-Z zoom grid [m]')
+parser.add_argument('--z_max', type=float, default=None,
+                    help='Optional upper Z bound for a traced R-Z zoom grid [m]')
 parser.add_argument('--debug',   action='store_true',
                     help='Process only the first config found, then exit')
 parser.add_argument('--first10', action='store_true',
@@ -85,10 +97,29 @@ if args.vessel != 'json':
 else:
     VESSEL_FILE = None  # resolved per-config from JSON
 
-PHI_RAD = np.linspace(0, np.pi / 2, args.n_phi)
-PHI_DEG = np.degrees(PHI_RAD)
+if args.phi_max_deg <= args.phi_min_deg:
+    sys.exit('--phi_max_deg must be greater than --phi_min_deg')
+zoom_values = [args.r_min, args.r_max, args.z_min, args.z_max]
+if any(v is not None for v in zoom_values):
+    if not all(v is not None for v in zoom_values):
+        sys.exit('--r_min, --r_max, --z_min, and --z_max must be supplied together')
+    if args.r_max <= args.r_min:
+        sys.exit('--r_max must be greater than --r_min')
+    if args.z_max <= args.z_min:
+        sys.exit('--z_max must be greater than --z_min')
 
-res_tag = f'{args.vessel}_maxlen{args.maxlen:g}_res{args.res}_nr{args.nr}_nz{args.nz}_nphi{args.nphi}'
+PHI_DEG = np.linspace(args.phi_min_deg, args.phi_max_deg, args.n_phi)
+PHI_RAD = np.radians(PHI_DEG)
+
+phi_range_tag = ''
+if not (np.isclose(args.phi_min_deg, 0.0) and np.isclose(args.phi_max_deg, 90.0)):
+    phi_range_tag = f'_phi{args.phi_min_deg:g}-{args.phi_max_deg:g}'
+zoom_tag = ''
+if args.r_min is not None:
+    zoom_tag = (f'_zoomR{args.r_min:g}-{args.r_max:g}'
+                f'_Z{args.z_min:g}-{args.z_max:g}')
+res_tag = (f'{args.vessel}_maxlen{args.maxlen:g}_res{args.res}_nr{args.nr}'
+           f'_nz{args.nz}_nphi{args.nphi}{phi_range_tag}{zoom_tag}')
 
 # ── imports ───────────────────────────────────────────────────────────────────
 from simsopt._core import load as simsopt_load
@@ -202,10 +233,15 @@ for i_cfg, config_path in enumerate(config_dirs):
     if args.vessel == 'json':
         sys.path.insert(0, SCRIPT_DIR)
         from vessel_utils import vessel_kisslinger_from_json
-        vessel_ks = os.path.join(out_dir, 'vessel_from_json.kisslinger')
+        vessel_name = 'vessel_from_json'
+        if phi_range_tag:
+            vessel_name += phi_range_tag
+        vessel_ks = os.path.join(out_dir, f'{vessel_name}.kisslinger')
         if not os.path.isfile(vessel_ks):
             os.makedirs(out_dir, exist_ok=True)
-            vessel_kisslinger_from_json(data, vessel_ks)
+            vessel_kisslinger_from_json(data, vessel_ks,
+                                        phi_min_deg=args.phi_min_deg,
+                                        phi_max_deg=args.phi_max_deg)
         vessel = Torosurf.loadtxt(vessel_ks, units='cm')
 
     # ── reconstruct phi_data from .dat files + cheap recomputation ───────────
@@ -244,6 +280,9 @@ for i_cfg, config_path in enumerate(config_dirs):
     pad_z = 0.03 * (all_vc_Z.max() - all_vc_Z.min())
     xlim_g = (all_vc_R.min() - pad_r, all_vc_R.max() + pad_r)
     ylim_g = (all_vc_Z.min() - pad_z, all_vc_Z.max() + pad_z)
+    if args.r_min is not None:
+        xlim_g = (args.r_min, args.r_max)
+        ylim_g = (args.z_min, args.z_max)
 
     # ── figure sizing ─────────────────────────────────────────────────────────
     data_r  = xlim_g[1] - xlim_g[0]
