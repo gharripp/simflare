@@ -171,13 +171,33 @@ for i_cfg, config_path in enumerate(config_dirs):
     bs_surf = data[0][0] if isinstance(data[0], (list, tuple)) else data[0]
     surf    = bs_surf.surface
 
+    # High-resolution LCFS surface, sampled densely in the *parameter* phi.  For a
+    # SurfaceXYZTensorFourier the toroidal quadpoint is a parameter, NOT the
+    # cylindrical angle (the map is nonlinear), so a fixed quadpoint index is not a
+    # constant-phi cut.  lcfs_rz_at_phi() extracts a true constant-phi contour by
+    # picking, per theta, the densely-sampled node nearest the requested phi.  This
+    # must match connection_length_grid_compute.py so the dashed LCFS and the mask
+    # used during tracing coincide.
+    _LCFS_NPHI = 2048
+    _LCFS_NTHETA = 256
     surf_hi = SurfaceXYZTensorFourier(
         mpol=surf.mpol, ntor=surf.ntor, nfp=surf.nfp, stellsym=surf.stellsym,
-        quadpoints_phi=np.linspace(0, 1, 128, endpoint=False),
-        quadpoints_theta=np.linspace(0, 1, 256, endpoint=False))
+        quadpoints_phi=np.linspace(0, 1, _LCFS_NPHI, endpoint=False),
+        quadpoints_theta=np.linspace(0, 1, _LCFS_NTHETA, endpoint=False))
     surf_hi.x = surf.x.copy()
-    gamma       = surf_hi.gamma()           # (128, 256, 3)
-    phis_deg_hi = np.linspace(0, 360, 128, endpoint=False)
+    _lcfs_gamma = surf_hi.gamma()                                      # (NPHI, NTHETA, 3)
+    _lcfs_R   = np.hypot(_lcfs_gamma[:, :, 0], _lcfs_gamma[:, :, 1])
+    _lcfs_Z   = _lcfs_gamma[:, :, 2]
+    _lcfs_cyl = np.degrees(np.arctan2(_lcfs_gamma[:, :, 1],
+                                      _lcfs_gamma[:, :, 0])) % 360.0
+
+    def lcfs_rz_at_phi(phi_deg):
+        """True constant-phi LCFS contour (R, Z) at cylindrical angle phi_deg."""
+        target = phi_deg % 360.0
+        dphi = np.abs((_lcfs_cyl - target + 180.0) % 360.0 - 180.0)
+        k = np.argmin(dphi, axis=0)
+        th = np.arange(_LCFS_NTHETA)
+        return _lcfs_R[k, th], _lcfs_Z[k, th]
 
     if args.vessel == 'json':
         sys.path.insert(0, SCRIPT_DIR)
@@ -196,9 +216,7 @@ for i_cfg, config_path in enumerate(config_dirs):
 
         lcfs_r = lcfs_z = None
         try:
-            idx_hi = np.argmin(np.abs(phis_deg_hi - phi_deg))
-            lcfs_r = np.sqrt(gamma[idx_hi, :, 0]**2 + gamma[idx_hi, :, 1]**2)
-            lcfs_z = gamma[idx_hi, :, 2]
+            lcfs_r, lcfs_z = lcfs_rz_at_phi(phi_deg)
             lcfs_r = np.append(lcfs_r, lcfs_r[0])
             lcfs_z = np.append(lcfs_z, lcfs_z[0])
         except Exception:
