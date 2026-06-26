@@ -145,13 +145,34 @@ surf = bs_surf.surface
 nfp  = surf.nfp
 print(f'  nfp={nfp},  mpol={surf.mpol}  ntor={surf.ntor}')
 
+# High-resolution LCFS surface, sampled densely in the *parameter* phi.  NOTE:
+# for a SurfaceXYZTensorFourier the toroidal quadpoint is a parameter, NOT the
+# cylindrical angle — the map (quadpoints_phi -> arctan2(y,x)) is nonlinear, so a
+# fixed quadpoint index is neither the requested cylindrical phi nor a clean
+# constant-phi cut.  lcfs_rz_at_phi() therefore extracts a true constant-phi
+# contour by picking, per theta, the densely-sampled node whose cylindrical angle
+# is closest to the requested phi.
+_LCFS_NPHI = 2048
+_LCFS_NTHETA = 256
 surf_hi = SurfaceXYZTensorFourier(
     mpol=surf.mpol, ntor=surf.ntor, nfp=surf.nfp, stellsym=surf.stellsym,
-    quadpoints_phi=np.linspace(0, 1, 128, endpoint=False),
-    quadpoints_theta=np.linspace(0, 1, 256, endpoint=False))
+    quadpoints_phi=np.linspace(0, 1, _LCFS_NPHI, endpoint=False),
+    quadpoints_theta=np.linspace(0, 1, _LCFS_NTHETA, endpoint=False))
 surf_hi.x = surf.x.copy()
-gamma       = surf_hi.gamma()           # (128, 256, 3)
-phis_deg_hi = np.linspace(0, 360, 128, endpoint=False)
+_lcfs_gamma = surf_hi.gamma()                                      # (NPHI, NTHETA, 3)
+_lcfs_R   = np.hypot(_lcfs_gamma[:, :, 0], _lcfs_gamma[:, :, 1])
+_lcfs_Z   = _lcfs_gamma[:, :, 2]
+_lcfs_cyl = np.degrees(np.arctan2(_lcfs_gamma[:, :, 1],
+                                  _lcfs_gamma[:, :, 0])) % 360.0    # cylindrical angle
+
+
+def lcfs_rz_at_phi(phi_deg):
+    """True constant-phi LCFS contour (R, Z) at cylindrical angle phi_deg."""
+    target = phi_deg % 360.0
+    dphi = np.abs((_lcfs_cyl - target + 180.0) % 360.0 - 180.0)    # (NPHI, NTHETA)
+    k = np.argmin(dphi, axis=0)                                    # nearest node per theta
+    th = np.arange(_LCFS_NTHETA)
+    return _lcfs_R[k, th], _lcfs_Z[k, th]
 
 # ── vessel: bounds for mgrid domain ──────────────────────────────────────────
 if args.vessel == 'json':
@@ -191,12 +212,10 @@ with tempfile.TemporaryDirectory(prefix='cl_compute_') as tmpdir:
     Rlo_g = Rlo_s - gmargin * (Rhi_s - Rlo_s);  Rhi_g = Rhi_s + gmargin * (Rhi_s - Rlo_s)
     Zlo_g = Zlo_s - gmargin * (Zhi_s - Zlo_s);  Zhi_g = Zhi_s + gmargin * (Zhi_s - Zlo_s)
 
-    # LCFS polygon
+    # LCFS polygon (true constant-phi contour — see lcfs_rz_at_phi above)
     lcfs_polygon = None
     try:
-        idx_hi = np.argmin(np.abs(phis_deg_hi - phi_deg))
-        lcfs_r = np.sqrt(gamma[idx_hi, :, 0]**2 + gamma[idx_hi, :, 1]**2)
-        lcfs_z = gamma[idx_hi, :, 2]
+        lcfs_r, lcfs_z = lcfs_rz_at_phi(phi_deg)
         lcfs_polygon = Polygon2d(np.column_stack([lcfs_r, lcfs_z]))
     except Exception as e:
         print(f'  LCFS warning: {e}')
